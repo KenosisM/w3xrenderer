@@ -1,0 +1,26 @@
+# local machine settings
+config/user.json
+
+# runtime data
+data/
+output/
+work/
+dist/
+build/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# MakeSKN build/IDE output
+MakeSKN/.git/
+MakeSKN/bin/
+MakeSKN/obj/
+*.suo
+*.user
+
+# browser/test profiles and logs
+*chrome-profile*/
+*.log

@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "source": "Extracted from RA2Scripts 3ds Max scenes (2026-12-15).",
+  "energyScale": 4.0,
+  "lightAngleDeg": 2.0,
+  "ambient": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "ambientStrength": 0.0,
+  "camera": {
+    "direction": [
+      0.0,
+      0.8660254,
+      0.5000016
+    ],
+    "distance": 158.272,
+    "fov": 100.389
+  },
+  "defaultsByAsset": {
+    "vehicle": "building",
+    "infantry": "building",
+    "building": "building",
+    "air": "air"
+  },
+  "scenes": {
+    "infantry": {
+      "label": "步兵基准 · Infantry scene",
+      "source": "Infantry scene.max",
+      "lights": [
+        {
+          "name": "基本光照",
+          "direction": [
+            0.2981,
+            0.519837,
+            0.800566
+          ],
+          "multiplier": 0.7,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "投影灯",
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "multiplier": 0.65,
+          "body": true,
+          "shadow": true
+        }
+      ],
+      "shadowLight": "投影灯"
+    },
+    "building": {
+      "label": "建筑基准 · Building scene",
+      "source": "Building scene.max",
+      "lights": [
+        {
+          "name": "基本光照",
+          "direction": [
+            0.335322,
+            0.516844,
+            0.787675
+          ],
+          "multiplier": 0.5,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "基本光照001",
+          "direction": [
+            -0.576274,
+            0.578823,
+            0.576951
+          ],
+          "multiplier": 0.5,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "投影灯",
+          "direction": [
+            0.555725,
+            0.228565,
+            0.79933
+          ],
+          "multiplier": 0.7,
+          "body": true,
+          "shadow": true
+        }
+      ],
+      "shadowLight": "投影灯"
+    },
+    "air": {
+      "label": "飞行器基准 · Air scene",
+      "source": "Air scene.max",
+      "lights": [
+        {
+          "name": "基本光照",
+          "direction": [
+            0.335322,
+            0.516844,
+            0.787675
+          ],
+          "multiplier": 0.5,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "基本光照001",
+          "direction": [
+            -0.576274,
+            0.578823,
+            0.576951
+          ],
+          "multiplier": 0.5,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "投影灯",
+          "direction": [
+            0.555725,
+            0.228565,
+            0.79933
+          ],
+          "multiplier": 0.7,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "投影灯01",
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "multiplier": 0.7,
+          "body": false,
+          "shadow": true
+        }
+      ],
+      "shadowLight": "投影灯01"
+    }
+  }
+}

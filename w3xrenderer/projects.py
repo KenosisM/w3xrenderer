@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+from . import palette as pal
+from .scenes import default_scene_for, scene_ids
+from .core import (
+    ROOT, analyze_container, choose_primary, container_score, data_root, find_texture,
+    guess_game, load_app_config, prepare_work, project_id_for, scan_asset_dir,
+    texture_search_dirs,
+)
+from .sequence import order_clips
+
+MAPPING_FILE = ROOT / "config" / "action_mapping.json"
+DIRECTION_OVERRIDES = [1, 4, 8, 16, 32, 64, 128]
+
+
+def _snap_rotation(value: float, mode: str) -> float:
+    v = max(-360.0, min(360.0, float(value)))
+    if mode == "snap45":
+        v = float(round(v / 45.0) * 45.0)
+    return v
+
+
+# ---------------------------------------------------------------------------
+# Settings files
+# ---------------------------------------------------------------------------
+
+def load_app_config_safe() -> dict:
+    return load_app_config()
+
+
+def load_mapping_rules() -> dict:
+    if MAPPING_FILE.is_file():
+        try:
+            data = json.loads(MAPPING_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("rules"), dict):
+                if not isinstance(data.get("ignoreAnimations"), list):
+                    data["ignoreAnimations"] = []
+                return data
+        except Exception:
+            pass
+    return {"version": 1, "ignoreAnimations": [],
+            "rules": {"vehicle": [], "infantry": [], "building": []}}
+
+
+def save_mapping_rules(data: dict) -> None:
+    if not isinstance(data, dict) or not isinstance(data.get("rules"), dict):
+        raise ValueError("mapping rules must be {version, rules:{vehicle:[],infantry:[],building:[]}}")
+    if "ignoreAnimations" in data:
+        raw = data.get("ignoreAnimations")
+        if not isinstance(raw, list):
+            raise ValueError("ignoreAnimations must be a list of patterns")
+        data["ignoreAnimations"] = [str(x).strip() for x in raw if str(x).strip()]
+    MAPPING_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def auto_action_type(asset_type: str, animation_id: str, file_name: str, rules: dict | None = None) -> str:
+    if asset_type == "building":
+        return ""
+    rule_asset = "vehicle" if asset_type == "air" else asset_type
+    rules = rules or load_mapping_rules().get("rules", {})
+    hay = f"{animation_id} {file_name}".lower()
+    for rule in rules.get(rule_asset, []):
+        pat = (rule.get("pattern") or "").strip()
+        action = (rule.get("action") or "").strip()
+        if not pat or not action:
+            continue
+        try:
+            if re.search(pat, hay, flags=re.IGNORECASE):
+                return action
+        except re.error:
+            if pat.lower() in hay:
+                return action
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Project persistence
+# ---------------------------------------------------------------------------
+
+def project_dir(project_id: str) -> Path:
+    p = data_root() / "projects" / project_id
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def save_project(project: dict) -> None:
+    project["updatedAt"] = time.time()
+    path = project_dir(project["id"]) / "project.json"
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_project(project_id: str) -> dict:
+    path = project_dir(project_id) / "project.json"
+    if not path.is_file():
+        raise FileNotFoundError("project not found: " + project_id)
+    project = json.loads(path.read_text(encoding="utf-8"))
+    return project
+
+
+def exists(project_id: str) -> bool:
+    return (project_dir(project_id) / "project.json").is_file()
+
+
+def list_projects() -> list[dict]:
+    root = data_root() / "projects"
+    out = []
+    if root.is_dir():
+        for d in sorted(root.iterdir()):
+            p = d / "project.json"
+            if p.is_file():
+                try:
+                    j = json.loads(p.read_text(encoding="utf-8"))
+                    out.append({
+                        "id": j.get("id"), "name": j.get("name"), "assetType": j.get("assetType"),
+                        "game": j.get("game"), "sourceDir": j.get("sourceDir"),
+                        "updatedAt": j.get("updatedAt", 0),
+                    })
+                except Exception:
+                    pass
+    out.sort(key=lambda x: x.get("updatedAt", 0), reverse=True)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Project creation
+# ---------------------------------------------------------------------------
+
+def _is_matched(anim: dict, primary: dict) -> bool:
+    return bool(anim.get("hierarchy")) and anim.get("hierarchy") == primary.get("hierarchy")
+
+
+def create_project(source_dir: Path, asset_type: str, name: str | None = None,
+                   container_file: str | None = None, container_id: str | None = None,
+                   base_scene: str | None = None) -> dict:
+    source_dir = source_dir.resolve()
+    if not source_dir.is_dir():
+        raise ValueError("source directory not found: " + str(source_dir))
+    if asset_type not in ("vehicle", "infantry", "building", "air"):
+        raise ValueError("assetType must be vehicle/infantry/building/air")
+    cfg = load_app_config()
+    pid = project_id_for(source_dir)
+    scan = scan_asset_dir(source_dir)
+    primary = None
+    if container_id or container_file:
+        for c in scan["containers"]:
+            if container_id and c.get("id") != container_id:
+                continue
+            if container_file and c.get("file") != container_file:
+                continue
+            primary = c
+            break
+        if primary is None:
+            raise RuntimeError("selected container was not found in scan")
+    if primary is None:
+        primary = choose_primary(scan["containers"], asset_type)
+    if primary is None:
+        raise RuntimeError("no W3DContainer found in " + str(source_dir))
+
+    # Preprocess/copy into a project-private work directory.
+    logs_dir = project_dir(pid)
+    work_dir, warnings = prepare_work(pid, source_dir, primary["file"], logs_dir=logs_dir)
+    work_file = work_dir / primary["file"]
+    dirs = texture_search_dirs(source_dir, work_dir)
+    analysis = analyze_container(work_file, primary["id"], dirs)
+
+    textures = analysis["textures"]
+    # Only textures with a readable diffuse can be rendered.
+    for t in textures:
+        t["key"] = t["key"]
+    rules = load_mapping_rules()
+    animations = scan["animations"]
+    clips = []
+    for anim in animations:
+        matched = _is_matched(anim, primary)
+        action = auto_action_type(asset_type, anim["id"], anim["file"], rules.get("rules", {}))
+        clip = {
+            "uid": anim["file"] + "::" + anim["id"],
+            "file": anim["file"],
+            "id": anim["id"],
+            "hierarchy": anim["hierarchy"],
+            "frames": int(anim["frames"]),
+            "fps": float(anim["fps"]),
+            "matched": matched,
+            "enabled": False,
+            "actionType": action,
+            "manualActionType": False,
+            "sourceStart": 0,
+            "sourceEnd": max(0, int(anim["frames"]) - 1),
+            "outputFrames": max(1, int(anim["frames"])),
+            "rotation": 0.0,
+            "directionCount": None,
+            "offsetOverride": False,
+            "offsetX": 0,
+            "offsetY": 0,
+        }
+        clips.append(clip)
+    # Start with a single enabled idle clip as a safe default. Everything
+    # else is opt-in, so a newly scanned asset cannot accidentally queue a
+    # huge multi-action export.
+    if asset_type != "building":
+        idle = next((c for c in clips if c["matched"] and (c["actionType"] or "").lower() in ("stand", "idle", "idle1", "ready")), None)
+        if idle is not None:
+            idle["enabled"] = True
+            idle["outputFrames"] = 1
+
+    house = cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
+    if base_scene not in scene_ids():
+        base_scene = default_scene_for(asset_type)
+    palette = pal.palette_empty()
+    pal.apply_house_ramp(palette, house)
+    directions = int(cfg.get("defaults", {}).get("directions", {}).get(asset_type, 32))
+
+    project = {
+        "schemaVersion": 1,
+        "id": pid,
+        "name": name or source_dir.name,
+        "sourceDir": str(source_dir),
+        "workDir": str(work_dir),
+        "assetType": asset_type,
+        "game": guess_game(source_dir),
+        "primaryContainer": primary["id"],
+        "primaryContainerFile": primary["file"],
+        "containers": scan["containers"],
+        "animations": animations,
+        "clips": clips,
+        "textures": textures,
+        "ignoredMeshes": [],
+        "masks": {},
+        "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
+                   "offsetX": 0, "offsetY": 0},
+        "houseColor": house,
+        "houseBlend": "multiply",
+        "baseScene": base_scene,
+        "fullShadow": asset_type == "air",
+        "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
+        "rotationMode": cfg.get("defaults", {}).get("rotationMode", "free"),
+        "materials": {"normalMap": True, "specMap": True, "emissive": True},
+        "directions": directions,
+        "supersample": int(cfg.get("render", {}).get("supersample", 2)),
+        "building": {"kind": "normal", "workAnimations": []},
+        "palette": {
+            "colors": palette,
+            "houseBase": house,
+            "extracted": False,
+        },
+        "output": {"baseName": primary["id"] or source_dir.name, "includeShadows": True},
+        "warnings": warnings,
+        "createdAt": time.time(),
+        "updatedAt": time.time(),
+    }
+    save_project(project)
+    return project
+
+
+# ---------------------------------------------------------------------------
+# Project operations
+# ---------------------------------------------------------------------------
+
+def get_clip(project: dict, uid: str | None) -> dict | None:
+    if not uid:
+        return None
+    for c in project.get("clips", []):
+        if c.get("uid") == uid:
+            return c
+    return None
+
+
+def ordered_clips(project: dict) -> list[dict]:
+    asset = project.get("assetType")
+    clips = [c for c in project.get("clips", []) if c.get("enabled")]
+    return order_clips(clips, asset)
+
+
+def idle_clip(project: dict) -> dict | None:
+    """Pick the clip used for palette extraction (the idle/stand clip)."""
+    clips = list(project.get("clips", []))
+    if not clips:
+        return None
+    def rank(c):
+        a = (c.get("actionType") or "").lower()
+        if a in ("stand", "idle", "idle1", "ready"):
+            r = 0
+        elif c.get("enabled") and c.get("matched"):
+            r = 1
+        elif c.get("matched"):
+            r = 2
+        else:
+            r = 3
+        return (r, c.get("file", ""), c.get("id", ""))
+    return min(clips, key=rank)
+
+
+def normalize_project(project: dict) -> dict:
+    """Apply light normalization/invariants after edits."""
+    asset = project.get("assetType")
+    if project.get("baseScene") not in scene_ids():
+        project["baseScene"] = default_scene_for(asset or "vehicle")
+    # Full-shadow is part of the SHP type contract, not a per-project
+    # toggle: aircraft keep their full projection; every other type has
+    # the body cut out of the ground shadow.
+    project["fullShadow"] = asset == "air"
+    dirs_allowed = [8, 32, 64, 128] if asset in ("vehicle", "air") else ([8] if asset == "infantry" else [4])
+    d = int(project.get("directions", dirs_allowed[0]))
+    if d not in dirs_allowed:
+        d = dirs_allowed[0]
+    project["directions"] = d
+    mode = project.get("rotationMode")
+    if mode not in ("free", "snap45"):
+        mode = "free"
+    project["rotationMode"] = mode
+    # Old development projects used "modelRotation" as a global 45-degree
+    # default. That was not the intended behavior; migrate to an explicit
+    # scene rotation that starts at zero.
+    project.pop("modelRotation", None)
+    project["sceneRotation"] = _snap_rotation(project.get("sceneRotation", 0.0), mode)
+    ignored = project.get("ignoredMeshes")
+    if not isinstance(ignored, list):
+        ignored = []
+    project["ignoredMeshes"] = list(dict.fromkeys(str(x) for x in ignored if x))
+    blend = str(project.get("houseBlend") or "multiply").lower()
+    project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
+    for clip in project.get("clips", []):
+        max_end = max(0, int(clip.get("frames", 1)) - 1)
+        clip["sourceStart"] = max(0, min(int(clip.get("sourceStart", 0)), max_end))
+        clip["sourceEnd"] = max(clip["sourceStart"], min(int(clip.get("sourceEnd", max_end)), max_end))
+        clip["outputFrames"] = max(1, min(10000, int(clip.get("outputFrames", 1))))
+        clip["rotation"] = _snap_rotation(clip.get("rotation", 0.0), mode)
+        dc = clip.get("directionCount")
+        try:
+            dc = int(dc) if dc is not None else None
+        except (TypeError, ValueError):
+            dc = None
+        clip["directionCount"] = dc if dc in DIRECTION_OVERRIDES else None
+        clip["offsetOverride"] = bool(clip.get("offsetOverride", False))
+        clip["offsetX"] = max(-4096, min(4096, int(clip.get("offsetX", 0))))
+        clip["offsetY"] = max(-4096, min(4096, int(clip.get("offsetY", 0))))
+        sequence_dir = str(clip.get("sequenceDir") or "").upper()
+        clip["sequenceDir"] = sequence_dir if sequence_dir in ("N", "NE", "E", "SE", "S", "SW", "W", "NW") else None
+    project.setdefault("canvas", {})
+    for k, v in {"width": 512, "height": 512, "modelScale": 1.0, "offsetX": 0, "offsetY": 0}.items():
+        project["canvas"].setdefault(k, v)
+    project["canvas"]["width"] = max(16, min(2048, int(project["canvas"]["width"])))
+    project["canvas"]["height"] = max(16, min(2048, int(project["canvas"]["height"])))
+    project["canvas"]["modelScale"] = max(0.2, min(16.0, float(project["canvas"]["modelScale"])))
+    project["canvas"]["offsetX"] = int(project["canvas"].get("offsetX", 0))
+    project["canvas"]["offsetY"] = int(project["canvas"].get("offsetY", 0))
+    if asset == "building":
+        # Building frame layouts (6/8 frames) always include shadow slots.
+        project.setdefault("output", {})["includeShadows"] = True
+    return project

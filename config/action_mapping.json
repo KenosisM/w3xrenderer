@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "ignoreAnimations": [],
+  "rules": {
+    "vehicle": [
+      {
+        "pattern": "IDL",
+        "action": "Stand"
+      },
+      {
+        "pattern": "AID",
+        "action": "Stand"
+      },
+      {
+        "pattern": "MOV",
+        "action": "Walk"
+      },
+      {
+        "pattern": "WLK",
+        "action": "Walk"
+      },
+      {
+        "pattern": "ATK",
+        "action": "Fire"
+      },
+      {
+        "pattern": "AIF",
+        "action": "Fire"
+      },
+      {
+        "pattern": "FIR",
+        "action": "Fire"
+      },
+      {
+        "pattern": "DIE",
+        "action": "Die"
+      },
+      {
+        "pattern": "ABTA",
+        "action": "Die"
+      },
+      {
+        "pattern": "UNDEP",
+        "action": "Undeploy"
+      },
+      {
+        "pattern": "DEP",
+        "action": "Deploy"
+      },
+      {
+        "pattern": "DOCK",
+        "action": "Deploy"
+      }
+    ],
+    "infantry": [
+      {
+        "pattern": "IDL",
+        "action": "Stand"
+      },
+      {
+        "pattern": "AID",
+        "action": "Stand"
+      },
+      {
+        "pattern": "MOV",
+        "action": "Walk"
+      },
+      {
+        "pattern": "WLK",
+        "action": "Walk"
+      },
+      {
+        "pattern": "ATK",
+        "action": "Fire"
+      },
+      {
+        "pattern": "AIF",
+        "action": "Fire"
+      },
+      {
+        "pattern": "FIR",
+        "action": "Fire"
+      },
+      {
+        "pattern": "DIE",
+        "action": "Die"
+      },
+      {
+        "pattern": "ABTA",
+        "action": "Die"
+      },
+      {
+        "pattern": "CRWL",
+        "action": "Crawl"
+      },
+      {
+        "pattern": "CRAWL",
+        "action": "Crawl"
+      },
+      {
+        "pattern": "CHEER",
+        "action": "Cheer"
+      },
+      {
+        "pattern": "TREAD",
+        "action": "Tread"
+      },
+      {
+        "pattern": "SWIM",
+        "action": "Swim"
+      },
+      {
+        "pattern": "PRONE",
+        "action": "FireProne"
+      },
+      {
+        "pattern": "UNDEP",
+        "action": "Undeploy"
+      },
+      {
+        "pattern": "DEP",
+        "action": "Deploy"
+      }
+    ],
+    "building": []
+  }
+}

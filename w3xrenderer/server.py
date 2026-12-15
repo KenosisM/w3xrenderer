@@ -1,0 +1,998 @@
+from __future__ import annotations
+
+import base64
+import copy
+import io
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, Query, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+from . import palette as pal
+from . import preview_cache
+from . import rendering
+from . import scenes as scene_presets
+from . import shp as shp_pipeline
+from . import textures as tex
+from .core import (
+    ROOT, data_root, list_mesh_parts, load_app_config, output_root, resolve_config_path,
+    save_user_config, texture_png,
+)
+from .projects import (
+    DIRECTION_OVERRIDES, create_project, exists, get_clip, idle_clip, list_projects, load_app_config_safe,
+    load_mapping_rules, load_project, normalize_project, ordered_clips, save_mapping_rules,
+    save_project,
+)
+from .sequence import generate_sequence_ini
+
+STATIC_DIR = ROOT / "w3xrenderer" / "static"
+app = FastAPI(title="W3X → RA2 渲染工作台", version="0.1.0")
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _no_cache_ui(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/") or path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+def _load(pid: str) -> dict:
+    try:
+        return normalize_project(load_project(pid))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="project not found")
+
+
+def _closed_worker(pid: str):
+    try:
+        rendering.close_worker(pid)
+    except Exception:
+        pass
+
+
+def deep_merge(base, patch):
+    out = copy.deepcopy(base)
+    for k, v in (patch or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _data_url(im: Image.Image) -> str:
+    return rendering._save_base64_png(im)
+
+
+def _decode_data_url(s: str) -> bytes:
+    if not s:
+        raise ValueError("empty image")
+    if "," in s and s.startswith("data:"):
+        s = s.split(",", 1)[1]
+    return base64.b64decode(s)
+
+
+def _safe_filename(name: str) -> str:
+    s = re.sub(r'[<>:"/\\|?*]+', "_", name or "unit").strip(" .")
+    return s or "unit"
+
+
+# ---------------------------------------------------------------------------
+# Static site
+# ---------------------------------------------------------------------------
+
+@app.get("/")
+def index():
+    index_file = STATIC_DIR / "index.html"
+    if index_file.is_file():
+        return FileResponse(str(index_file))
+    return Response("<h1>W3X render workbench: frontend not built</h1>", media_type="text/html")
+
+
+# ---------------------------------------------------------------------------
+# Settings / filesystem
+# ---------------------------------------------------------------------------
+
+@app.get("/api/settings")
+def api_settings():
+    cfg = load_app_config()
+    raw_paths = {
+        "blender": cfg.get("blender", ""),
+        "makeskn_exe": cfg.get("makeskn_exe", "bin/MakeSKN.exe"),
+        "imageshaper_exe": cfg.get("imageshaper_exe", "bin/ImageShaper/ImageShaper.exe"),
+        "data_root": cfg.get("data_root", "data"),
+        "output_root": cfg.get("output_root", "output"),
+    }
+    resolved_paths = {
+        key: (str(resolve_config_path(value)) if value else "")
+        for key, value in raw_paths.items()
+    }
+    return {
+        "mapping": load_mapping_rules(),
+        "assetTypes": ["vehicle", "infantry", "building", "air"],
+        "directions": {"vehicle": [8, 32, 64, 128], "infantry": [8], "building": [4],
+                       "air": [8, 32, 64, 128]},
+        "directionOverrides": DIRECTION_OVERRIDES,
+        "baseScenes": scene_presets.list_scenes(),
+        "baseSceneDefaults": scene_presets.defaults_by_asset(),
+        "defaults": cfg.get("defaults", {}),
+        "render": cfg.get("render", {}),
+        "paths": {**raw_paths, "resolved": resolved_paths},
+        "setupComplete": bool(cfg.get("setupComplete", False)),
+    }
+
+
+@app.put("/api/settings/paths")
+def api_settings_paths(payload: dict = Body(...)):
+    def value_of(key: str, label: str, required: bool = True) -> str:
+        raw = str(payload.get(key) or "").strip().strip('"')
+        if not raw:
+            if required:
+                raise HTTPException(400, f"请填写 {label}")
+            return ""
+        return raw
+
+    blender = value_of("blender", "Blender 可执行文件")
+    makeskn = value_of("makeskn_exe", "MakeSKN 可执行文件")
+    imageshaper = value_of("imageshaper_exe", "ImageShaper 可执行文件")
+    data_dir = value_of("data_root", "数据目录", required=False) or "data"
+    output_dir = value_of("output_root", "输出目录", required=False) or "output"
+    for key, label, raw in (
+        ("blender", "Blender 可执行文件", blender),
+        ("makeskn_exe", "MakeSKN 可执行文件", makeskn),
+        ("imageshaper_exe", "ImageShaper 可执行文件", imageshaper),
+    ):
+        p = resolve_config_path(raw)
+        if not p.is_file():
+            raise HTTPException(400, f"{label}不存在：{p}")
+    data_path = resolve_config_path(data_dir)
+    try:
+        data_path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(400, f"无法创建数据目录：{data_path}（{exc}）")
+    if not data_path.is_dir():
+        raise HTTPException(400, f"数据目录不是文件夹：{data_path}")
+    output_path = resolve_config_path(output_dir)
+    try:
+        output_path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(400, f"无法创建输出目录：{output_path}（{exc}）")
+    if not output_path.is_dir():
+        raise HTTPException(400, f"输出目录不是文件夹：{output_path}")
+
+    old = load_app_config()
+    old_blender = str(resolve_config_path(old.get("blender", ""))) if old.get("blender") else ""
+    old_data = str(resolve_config_path(old.get("data_root", "data")))
+    new_blender = str(resolve_config_path(blender))
+    new_data = str(data_path)
+    try:
+        save_user_config({
+            "blender": blender,
+            "makeskn_exe": makeskn,
+            "imageshaper_exe": imageshaper,
+            "data_root": data_dir,
+            "output_root": output_dir,
+            "setupComplete": True,
+        })
+    except OSError as exc:
+        raise HTTPException(400, f"无法保存设置：{exc}")
+
+    data_root_changed = old_data != new_data
+    blender_changed = old_blender != new_blender
+    if data_root_changed:
+        preview_cache.cancel_all()
+    if data_root_changed or blender_changed:
+        rendering.close_all_workers()
+    return {"ok": True, "settings": api_settings(), "dataRootChanged": data_root_changed}
+
+
+@app.put("/api/settings/mapping")
+def api_settings_mapping(payload: dict = Body(...)):
+    try:
+        save_mapping_rules(payload)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "mapping": load_mapping_rules()}
+
+
+@app.get("/api/fs/list")
+def api_fs_list(path: str = Query(default="")):
+    if not path:
+        drives = []
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            p = Path(letter + ":\\")
+            if p.exists():
+                drives.append({"name": p.drive, "path": str(p)})
+        home = Path.home()
+        return {"path": str(home), "parent": "", "dirs": drives, "files": [], "w3x_count": None}
+    p = Path(path)
+    if not p.exists() or not p.is_dir():
+        raise HTTPException(400, "directory not found: " + path)
+    dirs = []
+    files = []
+    try:
+        for c in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+            if c.is_dir():
+                dirs.append({"name": c.name, "path": str(c)})
+            elif c.is_file() and c.suffix.lower() in tex.IMAGE_SUFFIXES:
+                try:
+                    size = c.stat().st_size
+                except OSError:
+                    size = None
+                files.append({"name": c.name, "path": str(c), "size": size})
+    except OSError as exc:
+        raise HTTPException(400, str(exc))
+    parent = str(p.parent) if p.parent != p else ""
+    return {"path": str(p), "parent": parent, "dirs": dirs[:500], "files": files[:500], "w3x_count": None}
+
+
+# ---------------------------------------------------------------------------
+# Projects
+# ---------------------------------------------------------------------------
+
+@app.get("/api/projects")
+def api_projects():
+    return {"projects": list_projects()}
+
+
+class ScanPayload(dict):
+    pass
+
+
+@app.post("/api/projects/scan")
+def api_scan(payload: dict = Body(...)):
+    path = (payload.get("path") or "").strip().strip('"')
+    asset_type = payload.get("assetType") or "vehicle"
+    if not path:
+        raise HTTPException(400, "请填写模型目录")
+    try:
+        p = create_project(Path(path), asset_type, payload.get("name"),
+                           container_file=payload.get("containerFile"),
+                           container_id=payload.get("containerId"),
+                           base_scene=payload.get("baseScene"))
+        preview_cache.cancel(p["id"])
+        _closed_worker(p["id"])
+        return {"project": p}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/projects/{pid}/save")
+def api_project_save(pid: str):
+    p = _load(pid)
+    save_project(p)
+    preview_cache.cancel(pid)
+    return {"ok": True, "project": p}
+
+
+@app.get("/api/projects/{pid}")
+def api_project(pid: str):
+    return {"project": _load(pid)}
+
+
+@app.get("/api/projects/{pid}/parts")
+def api_project_parts(pid: str):
+    p = _load(pid)
+    work_file = Path(p["workDir"]) / p.get("primaryContainerFile", "")
+    if not work_file.is_file():
+        raise HTTPException(404, "主容器文件不存在")
+    parts = list_mesh_parts(work_file, p.get("primaryContainer", ""))
+    textured = {m for t in p.get("textures", []) for m in t.get("mesh_ids", [])}
+    ignored = set(p.get("ignoredMeshes") or [])
+    for part in parts:
+        part["ignored"] = part["mesh_id"] in ignored
+        part["textured"] = part["mesh_id"] in textured
+    return {"parts": parts, "ignoredMeshes": sorted(ignored)}
+
+
+@app.patch("/api/projects/{pid}")
+def api_project_patch(pid: str, payload: dict = Body(...)):
+    p = _load(pid)
+    allowed = {"canvas", "houseColor", "materials", "clips", "directions", "supersample",
+               "building", "palette", "output", "warnings", "name", "sceneRotation", "rotationMode",
+               "baseScene", "fullShadow", "ignoredMeshes", "houseBlend"}
+    patch = {k: v for k, v in payload.items() if k in allowed}
+    before_house = p.get("houseColor")
+    p = deep_merge(p, patch)
+    normalize_project(p)
+    if p.get("houseColor") != before_house:
+        pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"])
+        p["palette"]["houseBase"] = p["houseColor"]
+    save_project(p)
+    preview_cache.cancel(pid)
+    return {"project": p}
+
+
+@app.post("/api/projects/{pid}/preview")
+def api_preview(pid: str, payload: dict = Body(default={})):
+    p = _load(pid)
+    include_shadow = bool(payload.get("includeShadow", p.get("output", {}).get("includeShadows", True)))
+    house_on = bool(payload.get("houseOn", True))
+    no_cache = bool(payload.get("noCache", False))
+    quality = "final" if payload.get("quality") == "final" else "draft"
+    if quality == "final":
+        # A final single-frame request must not sit behind the background
+        # whole-animation cache.  The cache is disposable; cancel it first.
+        preview_cache.cancel(pid)
+    try:
+        if p.get("assetType") == "building":
+            direction = max(0, min(3, int(payload.get("directionIndex", 0))))
+            state = payload.get("state") or "normal"
+            layer = tex.damage_layer_for_state(p, state)
+            layers = rendering.render_preview_layers(
+                p, None, direction, 0, include_shadow, house_on, layer, quality=quality
+            )
+            data = rendering.preview_layers_payload(layers)
+            return {
+                "image": data["image"], "body": data["body"], "shadow": data["shadow"],
+                "width": data["width"], "height": data["height"],
+                "include_shadow": data["include_shadow"],
+                "state": state, "directionIndex": direction, "directionCount": 4,
+                "layer": layer, "quality": quality, "cached": False,
+                "cache": {"active": False},
+            }
+        clip = get_clip(p, payload.get("clipUid")) or idle_clip(p)
+        if clip is None:
+            raise rendering.BlenderError("这个资产没有可用的 W3DAnimation")
+        direction = int(payload.get("directionIndex", 0))
+        dcount = rendering.effective_direction_count(p, clip)
+        direction = max(0, min(dcount - 1, direction))
+        frame = int(payload.get("sourceFrame", clip.get("sourceStart", 0)))
+        frame = max(int(clip.get("sourceStart", 0)), min(int(clip.get("sourceEnd", frame)), frame))
+        cached = False
+        target = None
+        if quality == "draft" and not no_cache:
+            target = preview_cache.ensure(p, clip, direction, house_on)
+            data = preview_cache.get_frame(target, frame)
+            if data is not None:
+                cached = True
+            else:
+                # Even when the UI hides the shadow, the cache stores both
+                # layers so toggling later does not need another render.
+                layers = rendering.render_preview_layers(
+                    p, clip, direction, frame, True, house_on, None, quality="draft"
+                )
+                data = rendering.preview_layers_payload(layers)
+                preview_cache.store_frame(target, frame, data)
+        else:
+            layers = rendering.render_preview_layers(
+                p, clip, direction, frame, include_shadow, house_on, None, quality=quality
+            )
+            data = rendering.preview_layers_payload(layers)
+        if not include_shadow and data.get("shadow"):
+            data = dict(data)
+            data["image"] = data["body"]
+            data["shadow"] = None
+            data["include_shadow"] = False
+        return {
+            "image": data["image"], "body": data["body"], "shadow": data.get("shadow"),
+            "width": data["width"], "height": data["height"],
+            "include_shadow": data.get("include_shadow", include_shadow),
+            "clipUid": clip["uid"], "directionIndex": direction, "sourceFrame": frame,
+            "directionCount": dcount, "clip": clip, "quality": quality, "cached": cached,
+            "cache": preview_cache.status(pid),
+        }
+    except Exception as exc:
+        detail = str(exc)
+        if isinstance(exc, rendering.BlenderError):
+            raise HTTPException(500, detail)
+        raise HTTPException(500, detail)
+
+
+@app.get("/api/projects/{pid}/preview-cache")
+def api_preview_cache(pid: str):
+    _load(pid)
+    return preview_cache.status(pid)
+
+
+@app.post("/api/projects/{pid}/top-view")
+def api_top_view(pid: str, payload: dict = Body(default={})):
+    p = _load(pid)
+    house_on = bool(payload.get("houseOn", True))
+    top_span = payload.get("topSpan")
+    try:
+        preview_cache.cancel(pid)
+        if p.get("assetType") == "building":
+            direction = max(0, min(3, int(payload.get("directionIndex", 0))))
+            state = payload.get("state") or "normal"
+            layer = tex.damage_layer_for_state(p, state)
+            data = rendering.render_top_view(
+                p, None, direction, 0, house_on=house_on,
+                top_span=top_span, damage_layer=layer,
+            )
+            return {
+                **data, "clipUid": None, "directionIndex": direction,
+                "directionCount": 4, "sourceFrame": 0,
+            }
+        clip = get_clip(p, payload.get("clipUid")) or idle_clip(p)
+        if clip is None:
+            raise rendering.BlenderError("这个资产没有可用的 W3DAnimation")
+        direction = int(payload.get("directionIndex", 0))
+        dcount = rendering.effective_direction_count(p, clip)
+        direction = max(0, min(dcount - 1, direction))
+        frame = int(payload.get("sourceFrame", clip.get("sourceStart", 0)))
+        frame = max(int(clip.get("sourceStart", 0)), min(int(clip.get("sourceEnd", frame)), frame))
+        data = rendering.render_top_view(
+            p, clip, direction, frame, house_on=house_on, top_span=top_span,
+        )
+        return {
+            **data, "clipUid": clip["uid"], "directionIndex": direction,
+            "directionCount": dcount, "sourceFrame": frame,
+        }
+    except Exception as exc:
+        raise HTTPException(500, str(exc))
+
+
+@app.get("/api/projects/{pid}/sequence")
+def api_sequence(pid: str):
+    p = _load(pid)
+    return {"text": generate_sequence_ini(p)}
+
+
+# ---------------------------------------------------------------------------
+# Textures and mask layers
+# ---------------------------------------------------------------------------
+
+def _base_texture_file(project: dict, texture: dict) -> Path | None:
+    raw = tex.channel_path(texture, "diffuse")
+    if not raw or not Path(raw).is_file():
+        return None
+    try:
+        return texture_png(project["id"], texture["key"], Path(raw), opaque=True)
+    except Exception:
+        return None
+
+
+@app.get("/api/projects/{pid}/textures")
+def api_textures(pid: str):
+    p = _load(pid)
+    allowed = tex.layers_for_project(p)
+    out = []
+    for t in p.get("textures", []):
+        base = _base_texture_file(p, t)
+        channels = tex.channel_info(t)
+        base_version = ""
+        diffuse_raw = tex.channel_path(t, "diffuse")
+        if diffuse_raw and Path(diffuse_raw).is_file():
+            try:
+                st = Path(diffuse_raw).stat()
+                base_version = f"opaque1:{st.st_mtime_ns}:{st.st_size}"
+            except OSError:
+                base_version = ""
+        layers = {}
+        for layer in allowed:
+            layers[layer] = tex.mask_path(pid, t["key"], layer).is_file()
+        size = None
+        if base is not None:
+            try:
+                with Image.open(base) as im:
+                    size = [im.width, im.height]
+            except Exception:
+                pass
+        out.append({
+            "key": t["key"],
+            "diffuse_name": channels["diffuse"]["name"] or t.get("diffuse_name") or t["key"],
+            "normal_name": channels["normal"]["name"],
+            "spec_name": channels["spec"]["name"],
+            "emissive_name": channels["emissive"]["name"],
+            "recolor_name": channels["recolor"]["name"],
+            "recolor_available": channels["recolor"]["exists"],
+            "has_diffuse": channels["diffuse"]["exists"],
+            "size": size,
+            "base_available": base is not None,
+            "base_version": base_version,
+            "channels": channels,
+            "layers": layers,
+            "layer_labels": {k: tex.LAYER_LABELS.get(k, k) for k in allowed},
+        })
+    return {"textures": out, "layers": allowed, "labels": {k: tex.LAYER_LABELS.get(k, k) for k in allowed}}
+
+
+@app.get("/api/projects/{pid}/textures/{key}/base")
+def api_texture_base(pid: str, key: str):
+    p = _load(pid)
+    t = next((x for x in p.get("textures", []) if x["key"] == key), None)
+    if not t:
+        raise HTTPException(404, "texture not found")
+    base = _base_texture_file(p, t)
+    if base is None:
+        raise HTTPException(404, "base texture not available")
+    return FileResponse(str(base), media_type="image/png")
+
+
+@app.get("/api/projects/{pid}/textures/{key}/layer/{layer}")
+def api_texture_layer_get(pid: str, key: str, layer: str):
+    p = _load(pid)
+    if layer not in tex.layers_for_project(p):
+        raise HTTPException(400, "layer not available for this asset type")
+    path = tex.mask_path(pid, key, layer)
+    if not path.is_file():
+        raise HTTPException(404, "layer not present")
+    return FileResponse(str(path), media_type="image/png")
+
+
+@app.put("/api/projects/{pid}/textures/{key}/layer/{layer}")
+def api_texture_layer_put(pid: str, key: str, layer: str, payload: dict = Body(...)):
+    p = _load(pid)
+    if layer not in tex.layers_for_project(p):
+        raise HTTPException(400, "layer not available for this asset type")
+    try:
+        im = Image.open(io.BytesIO(_decode_data_url(payload.get("image", ""))))
+        if layer == "house":
+            im = im.convert("L")
+        else:
+            im = im.convert("RGBA")
+        out = tex.mask_path(pid, key, layer)
+        im.save(out)
+        preview_cache.cancel(pid)
+        return {"ok": True, "path": str(out)}
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/api/projects/{pid}/textures/{key}/layer/{layer}")
+def api_texture_layer_delete(pid: str, key: str, layer: str):
+    p = _load(pid)
+    if layer not in tex.layers_for_project(p):
+        raise HTTPException(400, "layer not available for this asset type")
+    out = tex.mask_path(pid, key, layer)
+    out.unlink(missing_ok=True)
+    preview_cache.cancel(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/textures/{key}/fill_recolor")
+def api_texture_fill_recolor(pid: str, key: str):
+    p = _load(pid)
+    t = next((x for x in p.get("textures", []) if x["key"] == key), None)
+    if not t:
+        raise HTTPException(404, "texture not found")
+    try:
+        ok = tex.prefill_house_from_recolor(p, t)
+        if not ok:
+            raise ValueError("该贴图没有可用的 RecolorTexture（RA3 占位或文件缺失）")
+        preview_cache.cancel(pid)
+        return {"ok": True, "layer": "house"}
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.put("/api/projects/{pid}/textures/{key}/channels/{channel}")
+def api_texture_channel(pid: str, key: str, channel: str, payload: dict = Body(...)):
+    p = _load(pid)
+    if channel not in tex.CHANNEL_FIELDS:
+        raise HTTPException(400, "unknown texture channel: " + channel)
+    t = next((x for x in p.get("textures", []) if x.get("key") == key), None)
+    if not t:
+        raise HTTPException(404, "texture not found")
+    raw = str(payload.get("path") or "").strip()
+    overrides = t.setdefault("channel_overrides", {})
+    if raw:
+        fp = Path(raw)
+        if not fp.is_file():
+            raise HTTPException(400, "file not found: " + raw)
+        if fp.suffix.lower() not in tex.IMAGE_SUFFIXES:
+            raise HTTPException(400, "unsupported image file: " + fp.suffix)
+        overrides[channel] = str(fp.resolve())
+    else:
+        overrides.pop(channel, None)
+        if not overrides:
+            t.pop("channel_overrides", None)
+    save_project(p)
+    preview_cache.cancel(pid)
+    return {"ok": True, "channels": tex.channel_info(t)}
+
+
+# ---------------------------------------------------------------------------
+# Palette
+# ---------------------------------------------------------------------------
+
+def _custom_palette_parts(project: dict):
+    """Palette ranges the user edited by hand, which extraction must not clobber."""
+    colors = project.get("palette", {}).get("colors") or []
+    custom_house = None
+    if len(colors) >= 32:
+        current = [[int(v) for v in c[:3]] for c in colors[16:32]]
+        expected = pal.house_ramp(project.get("houseColor", "#7B2FD1"))
+        if current != expected:
+            custom_house = [list(c) for c in current]
+    custom_emissive = None
+    if len(colors) >= 256:
+        current = [[int(v) for v in c[:3]] for c in colors[240:256]]
+        if any(any(c) for c in current):
+            custom_emissive = [list(c) for c in current]
+    return custom_house, custom_emissive
+
+
+@app.post("/api/projects/{pid}/palette/extract")
+def api_palette_extract(pid: str, payload: dict = Body(default={})):
+    p = _load(pid)
+    try:
+        asset = p.get("assetType")
+        clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
+        if asset != "building" and clip is None:
+            raise ValueError("没有可用于取色的待机动作")
+        total_dirs = rendering.effective_direction_count(p, clip)
+        sample_count = min(8, total_dirs)
+        step = total_dirs / sample_count
+        directions = [int(round(i * step)) % total_dirs for i in range(sample_count)]
+        directions = sorted(set(directions))
+        mat = tex.build_material_map(p, house_color_on=False, damage_layer=None)
+        if not mat:
+            raise ValueError("没有可渲染的贴图")
+        cache = data_root() / "cache" / "palette_extract" / pid
+        cache.mkdir(parents=True, exist_ok=True)
+        images = []
+        for di in directions:
+            raw = cache / ("idle_%03d.png" % di)
+            frame = int(clip.get("sourceStart", 0)) if clip else 0
+            rendering.render_single_raw(p, mat, clip, di, frame, "body", raw, None)
+            images.append(rendering.catmull_rom_resize(Image.open(raw), int(p["canvas"]["width"]), int(p["canvas"]["height"])))
+            raw.unlink(missing_ok=True)
+        colors = pal.extract_common_colors(images, limit=len(pal.NORMAL_SLOTS))
+        if not colors:
+            raise ValueError("渲染图中没有可取色的像素")
+        custom_house, custom_emissive = _custom_palette_parts(p)
+        palette = pal.palette_from_extraction(colors, p.get("houseColor", "#7B2FD1"))
+        if custom_house is not None:
+            palette[16:32] = custom_house
+        if custom_emissive is not None:
+            palette[240:256] = custom_emissive
+        p["palette"] = {"colors": palette, "houseBase": p.get("houseColor", "#7B2FD1"), "extracted": True}
+        save_project(p)
+        return {"palette": p["palette"], "colors": colors, "sampled_directions": directions}
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/projects/{pid}/palette/import")
+def api_palette_import(pid: str, payload: dict = Body(...)):
+    p = _load(pid)
+    try:
+        b = _decode_data_url(payload.get("pal", ""))
+        if len(b) < 768:
+            raise ValueError("palette file must be at least 768 bytes")
+        colors = []
+        for i in range(256):
+            r, g, bl = b[i * 3], b[i * 3 + 1], b[i * 3 + 2]
+            colors.append([min(255, int(round(r * 255 / 63))), min(255, int(round(g * 255 / 63))), min(255, int(round(bl * 255 / 63)))])
+        p["palette"] = {"colors": colors, "houseBase": p.get("houseColor", "#7B2FD1"), "extracted": True}
+        save_project(p)
+        return {"palette": p["palette"]}
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/projects/{pid}/palette/export")
+def api_palette_export(pid: str):
+    p = _load(pid)
+    tmp = data_root() / "cache" / "export_pal" / (p["id"] + ".pal")
+    pal.write_pal(tmp, p["palette"]["colors"])
+    base = _safe_filename(p.get("output", {}).get("baseName") or p.get("name"))
+    return Response(content=tmp.read_bytes(), media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{base}.pal"'})
+
+
+@app.post("/api/projects/{pid}/housecolor")
+def api_housecolor(pid: str, payload: dict = Body(...)):
+    p = _load(pid)
+    p["houseColor"] = payload.get("houseColor", "#7B2FD1")
+    pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"])
+    p["palette"]["houseBase"] = p["houseColor"]
+    save_project(p)
+    return {"project": p}
+
+
+# ---------------------------------------------------------------------------
+# Jobs / full render
+# ---------------------------------------------------------------------------
+
+JOBS: dict[str, dict] = {}
+JOB_LOCK = threading.Lock()
+
+
+def _new_job(pid: str, kind: str) -> dict:
+    jid = uuid.uuid4().hex[:12]
+    job = {"id": jid, "projectId": pid, "kind": kind, "status": "queued", "progress": 0,
+           "total": 0, "message": "排队中", "result": None, "error": None,
+           "createdAt": time.time(), "startedAt": None, "finishedAt": None,
+           "cancel": threading.Event()}
+    with JOB_LOCK:
+        JOBS[jid] = job
+    return job
+
+
+def _job_public(job: dict) -> dict:
+    return {k: v for k, v in job.items() if k != "cancel"}
+
+
+def _write_png(src: Image.Image, dst: Path, width: int, height: int):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    im = rendering.catmull_rom_resize(src, width, height) if src.size != (width, height) else src.convert("RGBA")
+    im.save(dst)
+
+
+def _load_palette_colors(project: dict):
+    return project.get("palette", {}).get("colors") or pal.palette_from_extraction([], project.get("houseColor", "#7B2FD1"))
+
+
+def _palette_has_normal_colors(project: dict) -> bool:
+    colors = project.get("palette", {}).get("colors") or []
+    for i in list(range(1, 16)) + list(range(32, 240)):
+        if i >= len(colors):
+            continue
+        c = colors[i]
+        if isinstance(c, str):
+            if c.strip().upper() not in ("#000000", "#000", "#00000000"):
+                return True
+        elif isinstance(c, (list, tuple)) and any(int(v) > 0 for v in c[:3]):
+            return True
+    return False
+
+
+def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc):
+    clips = ordered_clips(p)
+    if not clips:
+        raise RuntimeError("没有勾选任何动作")
+    out_group = base_dir / "groups" / "main" / "frames"
+    out_group.mkdir(parents=True, exist_ok=True)
+    mat = tex.build_material_map(p, house_color_on=True, damage_layer=None)
+    w = int(p["canvas"]["width"]); h = int(p["canvas"]["height"])
+    tmp = data_root() / "cache" / "render_tmp" / p["id"]
+    tmp.mkdir(parents=True, exist_ok=True)
+    full_shadow = bool(p.get("fullShadow", p.get("baseScene") == "air"))
+    normal_paths = {}
+
+    plan = []
+    for clip in clips:
+        for di in range(rendering.effective_direction_count(p, clip)):
+            for k in range(int(clip["outputFrames"])):
+                plan.append(("normal", clip, di, k))
+    if p.get("output", {}).get("includeShadows", True):
+        for clip in clips:
+            for di in range(rendering.effective_direction_count(p, clip)):
+                for k in range(int(clip["outputFrames"])):
+                    plan.append(("shadow", clip, di, k))
+    job["total"] = len(plan)
+    frames = []
+    for idx, (kind, clip, di, k) in enumerate(plan):
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
+        sf = rendering.source_frame_at(p, clip, k)
+        raw = tmp / ("f_%06d.png" % idx)
+        rendering.render_single_raw(p, mat, clip, di, sf, "body" if kind == "normal" else "shadow", raw, None)
+        final = out_group / ("%04d.png" % idx)
+        if kind == "normal":
+            _write_png(Image.open(raw), final, w, h)
+            normal_paths[(clip.get("uid"), di, k)] = final
+        else:
+            shadow_im = Image.open(raw).convert("RGBA")
+            if shadow_im.size != (w, h):
+                shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
+            if not full_shadow:
+                body_path = normal_paths.get((clip.get("uid"), di, k))
+                if body_path is not None and Path(body_path).is_file():
+                    shadow_im = rendering.cut_shadow_by_body(shadow_im, Image.open(body_path))
+            shadow_im = rendering.binary_shadow_mask(shadow_im)
+            final.parent.mkdir(parents=True, exist_ok=True)
+            shadow_im.save(final)
+        raw.unlink(missing_ok=True)
+        frames.append({"index": idx, "file": "groups/main/frames/%04d.png" % idx, "kind": kind,
+                       "action": clip.get("actionType", ""), "direction": di + 1,
+                       "directionCount": rendering.effective_direction_count(p, clip),
+                       "sourceFrame": sf, "clip": clip.get("id", "")})
+        job["progress"] = idx + 1
+        job["message"] = "帧 %d/%d" % (idx + 1, len(plan))
+    groups.append({"id": "main", "kind": "vehicle_single", "direction": None,
+                   "frameCount": len(frames), "frames": frames})
+
+
+def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc):
+    directions = 4
+    kind = p.get("building", {}).get("kind", "normal")
+    w = int(p["canvas"]["width"]); h = int(p["canvas"]["height"])
+    tmp = data_root() / "cache" / "render_tmp" / p["id"]
+    tmp.mkdir(parents=True, exist_ok=True)
+    mat_normal = tex.build_material_map(p, house_color_on=True, damage_layer=None)
+    mat_no_house = tex.build_material_map(p, house_color_on=False, damage_layer=None)
+    full_shadow = bool(p.get("fullShadow", p.get("baseScene") == "air"))
+    if kind == "normal":
+        mat_layers = {
+            "normal": mat_normal,
+            "light": tex.build_material_map(p, house_color_on=True, damage_layer="light"),
+            "heavy": tex.build_material_map(p, house_color_on=True, damage_layer="heavy"),
+        }
+        body_roles = [("normal", None), ("light", "light"), ("heavy", "heavy")]
+        shadow_count = 3
+    else:
+        mat_layers = {
+            "normal": mat_normal,
+            "empty_damaged": tex.build_material_map(p, house_color_on=True, damage_layer="empty_damaged"),
+            "occupied_damaged": tex.build_material_map(p, house_color_on=True, damage_layer="occupied_damaged"),
+        }
+        body_roles = [("empty_healthy", None), ("empty_damaged", "empty_damaged"),
+                      ("occupied_healthy", None), ("occupied_damaged", "occupied_damaged")]
+        shadow_count = 4
+    total = directions * (len(body_roles) + shadow_count)
+    job["total"] = total
+    done = 0
+    for di in range(directions):
+        gid = "main_%d" % (di + 1)
+        frames_dir = base_dir / "groups" / gid / "frames"
+        frames = []
+        # body frames
+        for role, layer in body_roles:
+            if job["cancel"].is_set():
+                job["status"] = "cancelled"; return
+            mat = mat_layers.get(layer or "normal", mat_normal)
+            raw = tmp / ("b_%d_%s.png" % (di, role))
+            rendering.render_single_raw(p, mat, None, di, 0, "body", raw, layer)
+            _write_png(Image.open(raw), frames_dir / ("%04d.png" % len(frames)), w, h)
+            raw.unlink(missing_ok=True)
+            frames.append({"index": len(frames), "file": "groups/%s/frames/%04d.png" % (gid, len(frames)),
+                           "kind": "body", "role": role, "damageLayer": layer, "direction": di + 1})
+            done += 1; job["progress"] = done; job["message"] = "%s 帧 %d/%d" % (gid, done, total)
+        # one shadow render per direction; reuse for the mandated shadow slots
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
+        raw = tmp / ("s_%d.png" % di)
+        rendering.render_single_raw(p, mat_no_house, None, di, 0, "shadow", raw, None)
+        shadow_im = Image.open(raw).convert("RGBA")
+        if shadow_im.size != (w, h):
+            shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
+        if not full_shadow:
+            body_path = frames_dir / "0000.png"
+            if body_path.is_file():
+                shadow_im = rendering.cut_shadow_by_body(shadow_im, Image.open(body_path))
+        shadow_im = rendering.binary_shadow_mask(shadow_im)
+        for s in range(shadow_count):
+            final = frames_dir / ("%04d.png" % len(frames))
+            _write_png(shadow_im, final, w, h)
+            frames.append({"index": len(frames), "file": "groups/%s/frames/%04d.png" % (gid, len(frames)),
+                           "kind": "shadow", "role": "shadow_%d" % (s + 1), "direction": di + 1})
+            done += 1; job["progress"] = done
+        raw.unlink(missing_ok=True)
+        job["message"] = "%s 完成" % gid
+        groups.append({"id": gid, "kind": "building_main", "direction": di + 1,
+                       "frameCount": len(frames), "frames": frames})
+
+
+def _group_shp_name(base: str, group: dict) -> str:
+    gid = _safe_filename(str(group.get("id") or "main"))
+    if group.get("kind") == "vehicle_single":
+        return base + ".shp"
+    return base + "_" + gid + ".shp"
+
+
+def _run_render_job(job: dict, project: dict):
+    pid = project["id"]
+    try:
+        job["status"] = "running"; job["startedAt"] = time.time(); job["message"] = "准备工作副本/Blender Worker"
+        job["total"] = 0
+        base = _safe_filename(project.get("output", {}).get("baseName") or project.get("name"))
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        out_root = output_root() / (base + "_" + stamp)
+        out_root.mkdir(parents=True, exist_ok=True)
+        # Make sure the worker is loaded before the plan starts.
+        rendering.get_worker(project)
+        sequence_ini = generate_sequence_ini(project)
+        manifest = {
+            "projectId": pid, "name": project.get("name"), "assetType": project.get("assetType"),
+            "baseName": base, "canvas": project.get("canvas"),
+            "houseColor": project.get("houseColor"),
+            "houseBlend": project.get("houseBlend", "multiply"),
+            "baseScene": project.get("baseScene"),
+            "fullShadow": project.get("fullShadow"),
+            "directions": rendering.direction_count(project),
+            "sceneRotation": project.get("sceneRotation", 0.0),
+            "rotationMode": project.get("rotationMode", "free"),
+            "sequenceIni": sequence_ini,
+            "palette": "palette.pal",
+            "groups": [],
+        }
+        groups = []
+        if project.get("assetType") == "building":
+            _render_building_job(job, project, out_root, manifest, groups, None)
+        else:
+            _render_vehicle_job(job, project, out_root, manifest, groups, None)
+        if job["cancel"].is_set() or job["status"] == "cancelled":
+            return
+        palette_path = out_root / "palette.pal"
+        pal.write_pal(palette_path, _load_palette_colors(project))
+        shp_files = []
+        for idx, group in enumerate(groups):
+            if job["cancel"].is_set():
+                return
+            job["message"] = "生成 SHP %d/%d…" % (idx + 1, len(groups))
+            shp_path = out_root / _group_shp_name(base, group)
+            frame_paths = [out_root / f["file"] for f in group.get("frames", [])]
+            try:
+                info = shp_pipeline.create_shp(palette_path, frame_paths, shp_path)
+            except Exception as exc:
+                raise RuntimeError("SHP 生成失败（%s）：%s" % (group.get("id", "main"), exc))
+            group["shp"] = shp_path.relative_to(out_root).as_posix()
+            group["shpWidth"] = info["width"]
+            group["shpHeight"] = info["height"]
+            group["shpFrames"] = info["frames"]
+            shp_files.append(shp_path)
+        ini_path = None
+        if sequence_ini:
+            ini_path = out_root / (base + ".ini")
+            with ini_path.open("w", encoding="utf-8", newline="\r\n") as fh:
+                fh.write(sequence_ini)
+        manifest["groups"] = groups
+        manifest["shpFiles"] = [p.relative_to(out_root).as_posix() for p in shp_files]
+        manifest["iniFile"] = ini_path.name if ini_path is not None else None
+        (out_root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        job["result"] = {"outputDir": str(out_root), "manifest": str(out_root / "manifest.json"),
+                         "frames": sum(g["frameCount"] for g in groups), "palette": str(palette_path),
+                         "shpFiles": [str(p) for p in shp_files],
+                         "ini": str(ini_path) if ini_path is not None else None}
+        job["status"] = "done"; job["message"] = "完成"; job["finishedAt"] = time.time()
+    except Exception as exc:
+        job["status"] = "failed"; job["error"] = str(exc); job["message"] = "失败"
+        job["finishedAt"] = time.time()
+
+
+@app.post("/api/projects/{pid}/render")
+def api_render(pid: str, payload: dict = Body(default={})):
+    p = _load(pid)
+    preview_cache.cancel(pid)
+    if not p.get("palette", {}).get("extracted") and not _palette_has_normal_colors(p):
+        # A fresh project's palette has only the house ramp.  Reuse the
+        # existing "extract from idle 8 frames" implementation before export
+        # so ImageShaper receives a usable custom palette.
+        api_palette_extract(pid, {"clipUid": (idle_clip(p) or {}).get("uid", "")})
+        p = _load(pid)
+    save_project(p)
+    job = _new_job(pid, "render")
+    th = threading.Thread(target=_run_render_job, args=(job, copy.deepcopy(p)), daemon=True)
+    th.start()
+    return {"jobId": job["id"]}
+
+
+@app.get("/api/jobs/{job_id}")
+def api_job(job_id: str):
+    with JOB_LOCK:
+        job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    return {"job": _job_public(job)}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def api_job_cancel(job_id: str):
+    with JOB_LOCK:
+        job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    job["cancel"].set()
+    if job["status"] == "queued":
+        job["status"] = "cancelled"
+    return {"ok": True, "job": _job_public(job)}
+
+
+@app.on_event("shutdown")
+def _shutdown():
+    for pid in list(rendering._WORKERS.keys()):
+        _closed_worker(pid)

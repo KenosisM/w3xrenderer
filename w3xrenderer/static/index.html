@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>W3X → RA2 渲染工作台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-title">W3X → RA2 渲染工作台</div>
+    <div class="brand-sub">本地 Web 服务 · M1</div>
+  </div>
+  <nav class="tabs" id="mainTabs">
+    <button class="tab-btn active" data-tab="render">渲染</button>
+    <button class="tab-btn" data-tab="paint">贴图绘制</button>
+    <button class="tab-btn" data-tab="palette">色盘</button>
+    <button class="tab-btn" data-tab="sequence">序列 INI</button>
+    <button class="tab-btn" data-tab="settings">设置</button>
+  </nav>
+  <div class="top-actions">
+    <button class="btn" id="btnAdjustPosition" title="用俯视图调整模型相对原点的地面位置">调整模型位置</button>
+    <button class="btn" id="btnOpenProject">打开工程</button>
+    <button class="btn" id="btnSaveProject">保存工程</button>
+  </div>
+</header>
+
+<section class="sourcebar">
+  <label for="sourcePath">源目录</label>
+  <input id="sourcePath" class="path-input" placeholder="样例模型 akula" spellcheck="false">
+  <label>SHP 类型</label>
+  <div id="assetTypeGroup" class="segmented"></div>
+  <label for="baseSceneSelect">基准场景</label>
+  <select id="baseSceneSelect" class="select" title="默认随 SHP 类型自动选择，可手动覆盖"></select>
+  <label for="containerSelect">主容器</label>
+  <select id="containerSelect" class="select wide"></select>
+  <button class="btn small" id="btnRescan">重新扫描</button>
+  <button class="btn small" id="btnBrowse">打开目录…</button>
+  <span class="badge" id="gameBadge"></span>
+</section>
+
+<main>
+  <!-- ============================== RENDER ============================== -->
+  <section class="tab-page active" id="tab-render">
+    <aside class="panel clip-panel">
+      <div class="panel-title">动作文件 <span class="muted" id="clipCount"></span></div>
+      <div class="panel-note" id="clipHint">点击动作 → 在下方打开帧选择器</div>
+      <div id="clipPanelBody" class="clip-body"></div>
+    </aside>
+
+    <section class="center">
+      <div class="preview-toolbar">
+        <span class="section-title">预览</span>
+        <span class="chip gray" id="previewQualityBadge">快速模型预览</span>
+        <button class="btn primary small" id="btnRenderFrame" title="按当前画布、场景/动作旋转、贴图、影子和超采样渲染当前帧">渲染当前帧</button>
+        <label class="check" title="合成预览时是否显示影子"><input type="checkbox" id="optShadow" checked> 带影子</label>
+        <label class="check"><input type="checkbox" id="optHouse" checked> 所属色</label>
+        <label class="check"><input type="checkbox" id="optGrid"> 网格</label>
+        <label class="small muted">背景</label>
+        <select id="previewBg" class="select" title="预览背景色；只影响预览显示，不烘焙进导出帧">
+          <option value="blue">蓝</option>
+          <option value="black">黑</option>
+          <option value="magenta">洋红</option>
+        </select>
+        <label class="check" title="在帧中心显示十字"><input type="checkbox" id="optCenter" checked> 中心十字</label>
+        <label class="small muted">查看</label>
+        <select id="previewView" class="select" title="在合成、本体、影子之间切换">
+          <option value="composite">合成</option>
+          <option value="body">本体</option>
+          <option value="shadow">影子</option>
+        </select>
+        <span class="spacer"></span>
+        <label class="small muted">方向</label>
+        <select id="previewDir" class="select"></select>
+        <button class="btn small" id="btnFit">适应窗口</button>
+        <button class="btn small" id="btnActual">1:1</button>
+      </div>
+
+      <div class="preview-stage" id="previewStage">
+        <div class="preview-frame fit" id="previewFrame">
+          <img id="previewImg" alt="preview" draggable="false">
+          <canvas id="gridCanvas"></canvas>
+          <div id="previewSpinner" class="spinner-overlay hidden"><div class="spinner"></div><span>渲染中…</span></div>
+          <div id="emptyPreview" class="empty-preview">
+            <div class="empty-title">还没有打开的模型</div>
+            <div>在上面填写源目录并点击“重新扫描”，或点击“打开目录…”。</div>
+          </div>
+        </div>
+      </div>
+      <div class="caption" id="previewCaption"></div>
+      <div id="timelinePanel" class="timeline panel-inline"></div>
+    </section>
+
+    <aside class="panel right-panel">
+      <div class="panel-title">画布与模型</div>
+      <div class="form-row">
+        <label>宽</label><input id="canvasW" class="num" type="number" min="16" max="2048">
+        <label>高</label><input id="canvasH" class="num" type="number" min="16" max="2048">
+        <label class="check"><input type="checkbox" id="lockRatio" checked> 比例</label>
+      </div>
+      <div class="form-row">
+        <label title="1.00× 在滑块中点；小于 1 拉远缩小，大于 1 拉近放大；范围 0.2×–16×（只改取景，不改动画/朝向）">模型大小</label>
+        <input id="modelScale" type="range" min="0" max="1000" step="1" value="500" title="1.00× 在滑块中点；小于 1 拉远缩小，大于 1 拉近放大；范围 0.2×–16×">
+        <span id="modelScaleVal" class="value">1.00×</span>
+      </div>
+      <div class="form-row">
+        <label title="所有动作共用的起始朝向；默认 ↑，与动作朝向叠加">整体朝向</label>
+        <select id="sceneDir" class="select"></select>
+        <span class="small muted">所有动作</span>
+      </div>
+      <div class="form-row">
+        <label>画布平移</label>
+        <span class="small muted" id="offsetReadout">在预览画面上拖动</span>
+        <button class="btn small" id="btnCenter">归零</button>
+      </div>
+      <div class="panel-note">整体朝向叠加在所有动作上；动作朝向在帧选择器里单独设。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
+      <hr>
+      <div class="panel-title">所属色</div>
+      <div class="form-row">
+        <input id="houseColor" type="color" value="#7B2FD1" class="color-input">
+        <input id="houseColorHex" class="hex" type="text" maxlength="7" spellcheck="false">
+        <button class="btn small" id="btnEditPalette">编辑色盘…</button>
+      </div>
+      <div class="panel-note">点击色块或输入 #RRGGBB 可自定义所属色；修改后自动重建色盘 16–31。未涂所属色区域禁止使用 16–31。</div>
+      <hr>
+      <div class="panel-title">材质</div>
+      <label class="check block"><input type="checkbox" id="toggleNormal" checked> 凹凸 / NormalMap</label>
+      <label class="check block"><input type="checkbox" id="toggleSpec" checked> 高光 / SpecMap</label>
+      <label class="check block"><input type="checkbox" id="toggleEmissive" checked> 自发光 / Glow → 240–255</label>
+      <div class="panel-note">灯光与相机参考 RA2Scripts；缺失素材自动跳过。</div>
+      <button class="btn small" id="btnOpenChannels" title="打开贴图绘制的材质通道，逐通道选择文件">选择贴图文件…</button>
+      <hr>
+      <div class="panel-title">模型部件</div>
+      <div class="panel-note">取消勾选即不参与预览、取色和输出；例如不属于 Animation 的 ARROW。</div>
+      <div id="partList" class="part-list"></div>
+      <hr>
+      <div class="panel-title">输出</div>
+      <div class="form-row">
+        <label>默认方向数</label>
+        <select id="directionsSelect" class="select"></select>
+      </div>
+      <div class="form-row">
+        <label>基础名</label>
+        <input id="baseName" class="text" type="text" spellcheck="false">
+      </div>
+      <div class="form-row">
+        <span class="small muted">PNG 帧序列 + .pal</span>
+        <label class="check"><input type="checkbox" id="outputShadow" checked> 包含影子帧</label>
+      </div>
+      <div class="panel-note" id="shadowModeNote">影子规则由 SHP 类型自动决定：飞行器保留完整投影；坦克 / 步兵 / 建筑挖空本体。</div>
+      <button class="btn primary block big" id="btnRenderAll">渲染全部帧 →</button>
+      <button class="btn block" id="btnExportPreview" title="导出当前显示的预览画面；要成品请先点“渲染当前帧”">导出当前画面 PNG</button>
+      <div class="job-box hidden" id="jobBox">
+        <div class="job-line"><span id="jobStatus">准备中</span><span id="jobProgress"></span></div>
+        <div class="progress"><div class="progress-fill" id="jobBar"></div></div>
+        <div class="panel-note" id="jobMessage"></div>
+        <div class="result" id="renderResult"></div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ============================== PAINT ============================== -->
+  <section class="tab-page" id="tab-paint">
+    <aside class="panel clip-panel">
+      <div class="panel-title">贴图 <span class="muted" id="paintTextureCount"></span></div>
+      <div class="panel-note">选择贴图 → 在右侧切换图层后绘制</div>
+      <div id="paintTextureList" class="texture-list"></div>
+      <div class="panel-title small-title">材质通道</div>
+      <div class="panel-note">自动识别只是初选；每个通道都可以手动换文件。</div>
+      <div id="channelList" class="channel-list"></div>
+      <div class="paint-actions">
+        <div class="panel-title small-title">所属色原稿</div>
+        <button class="btn small block" id="btnRecolor">一键填充所属色（RecolorTexture）</button>
+        <div class="panel-note" id="recolorNote">RA3 无真实 RecolorTexture；C&C3 / WTF 可用。</div>
+        <div class="form-row">
+          <button class="btn small" id="btnImportMask">导入遮罩 PNG</button>
+          <button class="btn small" id="btnExportMask">导出当前图层</button>
+        </div>
+        <input type="file" id="maskFileInput" accept="image/png" hidden>
+      </div>
+      <div class="hint-box" id="paintInfoBox"></div>
+    </aside>
+
+    <section class="center">
+      <div class="paint-toolbar">
+        <span class="section-title">贴图绘制</span>
+        <span class="muted small" id="paintTextureTitle"></span>
+        <button class="btn small" id="toolBrush">画笔</button>
+        <button class="btn small" id="toolEraser">橡皮</button>
+        <button class="btn small" id="toolFill">填充</button>
+        <button class="btn small" id="toolUndo">撤销</button>
+        <button class="btn small" id="toolRedo">重做</button>
+        <label class="small muted">笔刷</label>
+        <input id="brushSize" type="range" min="2" max="96" value="24" step="1">
+        <span class="value" id="brushSizeVal">24 px</span>
+        <span class="spacer"></span>
+        <span class="paint-zoom">
+          <button class="btn small" id="btnPaintZoomOut" title="缩小贴图预览">−</button>
+          <span class="value" id="paintZoomVal">100%</span>
+          <button class="btn small" id="btnPaintZoomIn" title="放大贴图预览">＋</button>
+          <button class="btn small" id="btnPaintZoomFit" title="让贴图完整显示在预览区">适应</button>
+          <button class="btn small" id="btnPaintZoomActual" title="按贴图原始像素显示">1:1</button>
+        </span>
+        <span id="paintColorRow" class="paint-color-row">
+          <label class="small muted">颜色</label>
+          <input id="paintColor" type="color" value="#1b1410" class="color-input small-color">
+        </span>
+      </div>
+      <div class="paint-stage" id="paintStage">
+        <canvas id="paintCanvas" width="512" height="512"></canvas>
+      </div>
+      <div class="caption" id="paintCaption"></div>
+      <div class="hint-box wide" id="paintHintBox">
+        <b>绘制说明</b><br>
+        · 画笔只写当前图层；其余图层不会被覆盖。<br>
+        · 所属色按“正片叠底”或“颜色”模式改色，下层纹理保持原样。<br>
+        · 普通建筑：轻损 → 帧 1 / 影子 4；重损 → 帧 2 / 影子 5；未画时复制正常图。<br>
+        · 可进驻建筑：空受损与进驻受损各自画一张，不套用轻重两档。<br>
+        · C&amp;C3 / WTF 真实 RecolorTexture 可一键预填所属色，RA3 灰显。
+      </div>
+    </section>
+
+    <aside class="panel right-panel">
+      <div class="panel-title">图层</div>
+      <div class="panel-note" id="paintLayerNote"></div>
+      <div id="layerList" class="layer-list"></div>
+      <div class="form-row">
+        <label class="small muted">所属色混合</label>
+        <select id="houseBlend" class="select" title="正片叠底保留纹理明暗；颜色模式用所属色的色相/饱和度替换底图，同时保留底图明度">
+          <option value="multiply">正片叠底 / Multiply</option>
+          <option value="color">颜色 / Color</option>
+        </select>
+      </div>
+      <div class="panel-note">遮罩只决定改色区域；底层纹理文件不会被改写。</div>
+      <hr>
+      <div class="panel-title">当前图层</div>
+      <div class="current-layer">
+        <div class="layer-swatch" id="currentLayerSwatch"></div>
+        <div>
+          <div id="currentLayerName" class="strong"></div>
+          <div id="currentLayerDesc" class="panel-note"></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <button class="btn small" id="btnClearLayer">清除当前层</button>
+        <button class="btn small" id="btnEditPalette2">编辑色盘…</button>
+      </div>
+      <div class="panel-note">遮罩随工程保存；渲染与导出使用同一份。</div>
+      <hr>
+      <div class="panel-title">帧映射对照</div>
+      <div class="hint-box" id="frameMapBox"></div>
+    </aside>
+  </section>
+
+  <!-- ============================== PALETTE ============================== -->
+  <section class="tab-page" id="tab-palette">
+    <div class="palette-layout">
+      <div class="panel palette-panel">
+        <div class="panel-title">色盘 256 色</div>
+        <div id="paletteGrid" class="palette-grid"></div>
+        <div class="legend">
+          <span><i class="legend-dot transparent"></i>0 透明</span>
+          <span><i class="legend-dot house"></i>16–31 所属色</span>
+          <span><i class="legend-dot emissive"></i>240–255 自发光</span>
+          <span><i class="legend-dot normal"></i>普通可用</span>
+        </div>
+      </div>
+      <aside class="panel palette-side">
+        <div class="panel-title">色盘工具</div>
+        <div class="form-row">
+          <button class="btn primary small" id="btnExtractPalette">从待机动作取色</button>
+          <button class="btn small" id="btnRebuildHouse">用当前所属色重建 16–31</button>
+        </div>
+        <div class="panel-note">只提取待机动作的常用色，不做色系均匀化。取色时关闭所属色显示。</div>
+        <hr>
+        <div class="form-row">
+          <button class="btn small" id="btnImportPal">导入 .pal</button>
+          <button class="btn small" id="btnExportPal">导出 .pal</button>
+          <input type="file" id="palFileInput" accept=".pal" hidden>
+        </div>
+        <hr>
+        <div class="selected-index">
+          <div class="panel-title">选中索引 <span id="palSelectedIndex" class="value">16</span></div>
+          <div class="selected-color-row">
+            <input class="color-input" id="palSelectedColor" type="color" value="#000000">
+            <div>
+              <div id="palSelectedHex" class="strong">#000000</div>
+              <div id="palSelectedRange" class="panel-note"></div>
+            </div>
+          </div>
+          <button class="btn primary small" id="btnPalColorApply">应用颜色到该索引</button>
+        </div>
+        <hr>
+        <div class="panel-note" id="paletteHouseNote"></div>
+        <div class="panel-note" id="paletteExtractNote"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============================== SEQUENCE ============================== -->
+  <section class="tab-page" id="tab-sequence">
+    <div class="panel sequence-panel">
+      <div class="panel-title">序列 INI（坦克 / 飞行器 / 步兵）</div>
+      <div class="panel-note" id="sequenceNote">只在界面显示，不自动写入游戏目录。</div>
+      <pre id="sequenceText" class="sequence-text"></pre>
+      <div class="form-row">
+        <button class="btn" id="btnCopySeq">复制文本</button>
+        <button class="btn" id="btnRefreshSeq">刷新</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== SETTINGS ============================== -->
+  <section class="tab-page" id="tab-settings">
+    <div class="settings-layout">
+      <div class="panel">
+        <div class="panel-title">动作映射规则</div>
+        <div class="panel-note">载入目录后按这些规则自动填动作类型；在帧选择器里改过的动作不会被覆盖。每行左边是动画名或名称片段，右边是动作名；从上到下匹配，先命中的生效。保存后动作映射重新扫描生效，忽略规则立即重排。建筑当前不参与动作映射。</div>
+        <div id="mappingEditor" class="mapping-editor"></div>
+        <datalist id="mappingActionList"></datalist>
+        <div class="panel-title" style="margin-top:14px">自动忽略的序列</div>
+        <div class="panel-note">每行一个匹配串，按动画文件名 / 动画 ID 匹配（支持正则或子串，不区分大小写）。命中的动画文件排在动作列表底端并标记“自动忽略”；不删除、不自动勾选，仍可手动勾选渲染。</div>
+        <textarea id="ignoreAnimations" class="text" rows="4" spellcheck="false" placeholder="例如：&#10;AIDA&#10;^DIE"></textarea>
+        <div class="form-row">
+          <button class="btn primary" id="btnSaveMapping">保存映射 / 忽略规则</button>
+          <button class="btn" id="btnReloadMapping">重新读取</button>
+          <span class="muted small" id="mappingStatus"></span>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">工具路径与说明</div>
+        <div id="pathsBox" class="paths-box"></div>
+        <hr>
+        <div class="panel-note">
+          M1 只负责扫描、预览、遮罩、色盘和 PNG 帧序列导出，不调用 ImageShaper。
+          建筑 INI 暂不生成；建筑工作动画和批量调度属于后续阶段。
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<div id="busy" class="busy hidden"><div class="spinner"></div><span id="busyText">处理中…</span></div>
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><span id="modalTitle">选择目录</span><button class="btn small" id="modalClose">关闭</button></div>
+    <div id="modalBody" class="modal-body"></div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

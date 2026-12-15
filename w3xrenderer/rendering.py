@@ -1,0 +1,579 @@
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import queue
+import subprocess
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from . import palette as pal
+from .core import ROOT, data_root, load_app_config, resolve_config_path
+from .scenes import worker_scene_payload
+from .textures import (
+    build_material_map, channel_path, composite_texture, damage_layer_for_state,
+    layers_for_project, mask_path,
+)
+
+MARK = "@@W3X@@"
+
+
+# ---------------------------------------------------------------------------
+# Catmull-Rom (Keys cubic, a=-0.5) resampling
+# ---------------------------------------------------------------------------
+
+def _catmull_rom(x):
+    x = np.abs(x)
+    out = np.zeros_like(x)
+    m1 = x < 1.0
+    m2 = (x >= 1.0) & (x < 2.0)
+    out[m1] = 1.5 * x[m1] ** 3 - 2.5 * x[m1] ** 2 + 1.0
+    out[m2] = -0.5 * x[m2] ** 3 + 2.5 * x[m2] ** 2 - 4.0 * x[m2] + 2.0
+    return out
+
+
+def _resample_axis(arr, out_len, axis):
+    """Resample a float array along one axis with a Catmull-Rom kernel."""
+    src_len = arr.shape[axis]
+    if src_len == out_len:
+        return arr
+    scale = src_len / float(out_len)
+    radius = 2.0 * max(1.0, scale)
+    taps = int(np.ceil(radius)) + 1
+    offs = np.arange(-taps, taps + 1, dtype=np.float64)
+    centers = (np.arange(out_len, dtype=np.float64) + 0.5) * scale - 0.5
+    src_idx = centers[:, None] + offs[None, :] * max(1.0, scale)
+    # The kernel's support is in *source* pixels. For upsampling this is 2
+    # source pixels; for downsampling it widens with the scale factor.
+    weights = _catmull_rom((src_idx - centers[:, None]) / max(1.0, scale))
+    # Drop negligible weights and normalise each output sample.
+    weights = np.where(np.abs(weights) < 1e-9, 0.0, weights)
+    wsum = weights.sum(axis=1, keepdims=True)
+    wsum[np.abs(wsum) < 1e-12] = 1.0
+    weights = weights / wsum
+    idx = np.clip(np.rint(src_idx).astype(np.int64), 0, src_len - 1)
+    # Linear interpolation at the non-integer source position gives smoother
+    # results than nearest-neighbour when downsampling.
+    i0 = np.clip(np.floor(src_idx).astype(np.int64), 0, src_len - 1)
+    i1 = np.clip(i0 + 1, 0, src_len - 1)
+    frac = (src_idx - np.floor(src_idx)).astype(np.float32)
+    out_shape = list(arr.shape)
+    out_shape[axis] = out_len
+    out = np.zeros(out_shape, dtype=np.float32)
+    # Move target axis to front for simpler indexing.
+    a = np.moveaxis(arr, axis, 1)  # (other, src, channels)
+    res = np.zeros((a.shape[0], out_len, a.shape[2]), dtype=np.float32)
+    for t in range(offs.size):
+        w = weights[:, t].astype(np.float32)
+        v0 = a[:, i0[:, t], :]
+        v1 = a[:, i1[:, t], :]
+        f = frac[:, t][None, :, None]
+        val = v0 * (1.0 - f) + v1 * f
+        res += val * w[None, :, None]
+    out = np.moveaxis(res, 1, axis)
+    return out.astype(np.float32)
+
+
+def catmull_rom_resize(im: Image.Image, width: int, height: int) -> Image.Image:
+    width = max(1, int(width))
+    height = max(1, int(height))
+    im = im.convert("RGBA")
+    if im.size == (width, height):
+        return im
+    arr = np.asarray(im, dtype=np.float32) / 255.0
+    alpha = arr[..., 3:4]
+    prem = arr.copy()
+    prem[..., :3] *= alpha
+    prem = _resample_axis(prem, width, axis=1)
+    prem = _resample_axis(prem, height, axis=0)
+    a = np.clip(prem[..., 3:4], 0.0, 1.0)
+    rgb = np.where(a > 1e-6, prem[..., :3] / np.maximum(a, 1e-6), 0.0)
+    out = np.concatenate([np.clip(rgb, 0.0, 1.0), a], axis=-1)
+    out = np.clip(out * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
+# ---------------------------------------------------------------------------
+# Blender worker connection
+# ---------------------------------------------------------------------------
+
+class BlenderError(RuntimeError):
+    pass
+
+
+class BlenderWorker:
+    def __init__(self, blender_exe: str, worker_script: Path, log_dir: Path | None = None):
+        self.blender_exe = blender_exe
+        self.worker_script = worker_script
+        self.log_dir = log_dir
+        self.proc = None
+        self._q: queue.Queue = queue.Queue()
+        self._thread = None
+        self._id = 0
+        self._lock = threading.Lock()
+        self._log_lines = []
+
+    def start(self, timeout=90):
+        cfg = load_app_config()
+        user_dir = data_root() / "cache" / "blender_user"
+        (user_dir / "config").mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env["BLENDER_USER_CONFIG"] = str(user_dir / "config")
+        env["BLENDER_USER_SCRIPTS"] = str(user_dir / "scripts")
+        env["BLENDER_USER_DATAFILES"] = str(user_dir / "datafiles")
+        env["BLENDER_USER_EXTENSIONS"] = str(user_dir / "extensions")
+        self.proc = subprocess.Popen(
+            [self.blender_exe, "--background", "--factory-startup", "--python", str(self.worker_script)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1, env=env,
+        )
+        self._thread = threading.Thread(target=self._reader, daemon=True)
+        self._thread.start()
+        msg = self._queue_get(timeout)
+        if msg.get("event") != "ready":
+            raise BlenderError("worker did not become ready: %r" % (msg,))
+
+    def _reader(self):
+        try:
+            for line in self.proc.stdout:
+                if line.startswith(MARK):
+                    try:
+                        self._q.put(json.loads(line[len(MARK):]))
+                    except json.JSONDecodeError:
+                        pass
+                else:
+                    self._log_lines.append(line.rstrip())
+                    if len(self._log_lines) > 500:
+                        self._log_lines = self._log_lines[-300:]
+        finally:
+            self._q.put({"event": "eof"})
+
+    def _queue_get(self, timeout):
+        try:
+            return self._q.get(timeout=timeout)
+        except queue.Empty:
+            tail = "\n".join(self._log_lines[-30:])
+            raise BlenderError("Blender worker timed out. Last log:\n" + tail)
+
+    def call(self, cmd, payload=None, timeout=600):
+        with self._lock:
+            self._id += 1
+            cid = self._id
+            if self.proc is None or self.proc.poll() is not None:
+                raise BlenderError("Blender worker is not running")
+            self.proc.stdin.write(json.dumps({"id": cid, "cmd": cmd, "payload": payload or {}}) + "\n")
+            self.proc.stdin.flush()
+            deadline = time.time() + timeout
+            while True:
+                remaining = max(1.0, deadline - time.time())
+                msg = self._queue_get(remaining)
+                if msg.get("event") == "eof":
+                    raise BlenderError("Blender worker exited:\n" + "\n".join(self._log_lines[-30:]))
+                if msg.get("id") != cid:
+                    continue
+                if not msg.get("ok", False):
+                    raise BlenderError(msg.get("error", "worker error"))
+                return msg.get("result")
+
+    def stop(self):
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.call("shutdown", timeout=10)
+        except Exception:
+            pass
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+                self.proc.wait(timeout=5)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+
+    def tail_log(self, n=30):
+        return "\n".join(self._log_lines[-n:])
+
+
+# ---------------------------------------------------------------------------
+# Per-project worker management + render orchestration
+# ---------------------------------------------------------------------------
+
+_WORKERS: dict[str, BlenderWorker] = {}
+_LOAD_KEYS: dict[str, str] = {}
+_WORKER_LOCK = threading.RLock()
+
+
+def _blender_exe():
+    cfg = load_app_config()
+    return str(resolve_config_path(cfg.get("blender", "blender.exe")))
+
+
+def worker_script_path():
+    return ROOT / "blender" / "worker.py"
+
+
+def get_worker(project: dict) -> BlenderWorker:
+    pid = project["id"]
+    all_mesh_ids = sorted({m for t in project.get("textures", []) if channel_path(t, "diffuse") for m in t.get("mesh_ids", [])})
+    ignored = set(project.get("ignoredMeshes") or [])
+    mesh_ids = [m for m in all_mesh_ids if m not in ignored]
+    if all_mesh_ids and not mesh_ids:
+        raise BlenderError("所有模型部件都被忽略了")
+    load_key = (project.get("primaryContainer", "") + "|" + ",".join(mesh_ids) +
+                "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
+    with _WORKER_LOCK:
+        if pid in _WORKERS and _LOAD_KEYS.get(pid) == load_key:
+            w = _WORKERS[pid]
+            if w.proc is not None and w.proc.poll() is None:
+                return w
+        if pid in _WORKERS:
+            try:
+                _WORKERS[pid].stop()
+            except Exception:
+                pass
+        w = BlenderWorker(_blender_exe(), worker_script_path(), data_root() / "logs")
+        w.start()
+        primary = project.get("primaryContainerFile")
+        if not primary:
+            raise BlenderError("project has no primary container file")
+        work_dir = Path(project["workDir"])
+        payload = {
+            "container_file": str(work_dir / primary),
+            "container_id": project.get("primaryContainer", ""),
+            "mesh_ids": mesh_ids,
+            "elevation": 30.0,
+            "lighting": (load_app_config().get("lighting") or {}),
+            "scene_preset": worker_scene_payload(project.get("baseScene", "infantry")),
+        }
+        w.call("load", payload, timeout=180)
+        _WORKERS[pid] = w
+        _LOAD_KEYS[pid] = load_key
+        return w
+
+
+def close_worker(project_id: str):
+    with _WORKER_LOCK:
+        w = _WORKERS.pop(project_id, None)
+        _LOAD_KEYS.pop(project_id, None)
+    if w:
+        w.stop()
+
+
+def close_all_workers():
+    with _WORKER_LOCK:
+        workers = list(_WORKERS.values())
+        _WORKERS.clear()
+        _LOAD_KEYS.clear()
+    for w in workers:
+        w.stop()
+
+
+def direction_count(project: dict) -> int:
+    if project.get("assetType") in ("vehicle", "air"):
+        return int(project.get("directions", 32))
+    if project.get("assetType") == "infantry":
+        return 8
+    return 4
+
+
+def effective_direction_count(project: dict, clip: dict | None = None) -> int:
+    """Action-level direction override, otherwise the project default."""
+    if clip is not None:
+        try:
+            dc = int(clip.get("directionCount")) if clip.get("directionCount") is not None else 0
+        except (TypeError, ValueError):
+            dc = 0
+        if dc > 0:
+            return dc
+    return direction_count(project)
+
+
+def yaw_offset(project: dict, clip: dict | None = None) -> float:
+    if project.get("assetType") == "building":
+        base = 0.0
+    else:
+        base = 90.0
+    base += float(project.get("sceneRotation", 0.0))
+    if clip is not None:
+        base += float(clip.get("rotation", 0.0))
+    return base
+
+
+def _mat_flags(project: dict) -> dict:
+    m = project.get("materials") or {}
+    return {"normalMap": bool(m.get("normalMap", True)),
+            "specMap": bool(m.get("specMap", True)),
+            "emissive": bool(m.get("emissive", True))}
+
+
+def _render_payload(project, clip, material_map, animation, direction_index, kind,
+                    output, source_frame=0, damage_layer=None, extra_canvas=None):
+    cfg = load_app_config()
+    pc = project.get("canvas") or {}
+    offset_x = pc.get("offsetX", 0.0)
+    offset_y = pc.get("offsetY", 0.0)
+    if clip is not None and clip.get("offsetOverride"):
+        offset_x = clip.get("offsetX", 0.0)
+        offset_y = clip.get("offsetY", 0.0)
+    # Project JSON uses camelCase; the worker protocol uses snake_case.
+    canvas = {
+        "width": int(pc.get("width", 512)),
+        "height": int(pc.get("height", 512)),
+        "model_scale": float(pc.get("modelScale", 1.0)),
+        "offset_x": float(offset_x),
+        "offset_y": float(offset_y),
+    }
+    margin = float(cfg.get("render", {}).get("margin", 1.12))
+    ss = int(project.get("supersample", cfg.get("render", {}).get("supersample", 2)))
+    if extra_canvas:
+        canvas.update(extra_canvas)
+    direction_count = effective_direction_count(project, clip)
+    stored_direction = int(direction_index)
+    # RA2Scripts' main entry script rotates infantry by -45 degrees per
+    # direction and vehicles (including aircraft) by +45/+11.25, so the two
+    # direction streams run in opposite rotational senses.  Direction 0 is
+    # the up-facing view for both.  Buildings keep their existing order until
+    # compared against a building baseline.
+    asset = str(project.get("assetType") or "").lower()
+    if asset == "infantry" and direction_count:
+        stored_direction = (direction_count // 2 - stored_direction) % direction_count
+    elif asset in ("vehicle", "air") and direction_count:
+        stored_direction = (direction_count // 2 + stored_direction) % direction_count
+    direction = {
+        "index": stored_direction,
+        "count": direction_count,
+        "yaw_offset": yaw_offset(project, clip),
+    }
+    return {
+        "output": str(output), "kind": kind, "canvas": canvas,
+        "margin": margin, "supersample": ss,
+        "direction": direction, "materials": _mat_flags(project),
+        "material_textures": material_map,
+        "animation": animation,
+    }
+
+
+def source_frame_at(project: dict, clip: dict, k: int) -> int:
+    start = int(clip.get("sourceStart", 0))
+    end = int(clip.get("sourceEnd", start))
+    n = max(1, int(clip.get("outputFrames", 1)))
+    if n == 1:
+        return start
+    return int(round(start + (end - start) * k / (n - 1)))
+
+
+def render_single_raw(project, material_map, clip, direction_index, source_frame, kind, output,
+                      damage_layer=None, supersample=None, draft=False, extra_canvas=None):
+    worker = get_worker(project)
+    work_dir = Path(project["workDir"])
+    anim = None
+    if clip and clip.get("file"):
+        anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
+    payload = _render_payload(project, clip, material_map, anim, direction_index, kind, output,
+                              source_frame=source_frame, damage_layer=damage_layer,
+                              extra_canvas=extra_canvas)
+    if kind == "shadow":
+        # The binary shadow pass is rendered at the final mask resolution and
+        # thresholded; no Catmull-Rom supersampling is needed for it.
+        payload["supersample"] = 1
+    elif supersample is not None:
+        payload["supersample"] = int(supersample)
+    payload["draft"] = bool(draft)
+    return worker.call("render", payload, timeout=600)
+
+
+def render_pair_raw(project, material_map, clip, direction_index, source_frame,
+                    body_output, shadow_output, damage_layer=None, body_supersample=None,
+                    draft=False, extra_canvas=None):
+    """Render body + binary shadow in one worker round-trip for preview caching."""
+    worker = get_worker(project)
+    work_dir = Path(project["workDir"])
+    anim = None
+    if clip and clip.get("file"):
+        anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
+    body = _render_payload(
+        project, clip, material_map, anim, direction_index, "body", body_output,
+        source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
+    )
+    shadow = _render_payload(
+        project, clip, material_map, anim, direction_index, "shadow", shadow_output,
+        source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
+    )
+    if body_supersample is not None:
+        body["supersample"] = int(body_supersample)
+    shadow["supersample"] = 1
+    body["draft"] = bool(draft)
+    shadow["draft"] = bool(draft)
+    return worker.call("render_pair", {"body": body, "shadow": shadow}, timeout=600)
+
+
+def render_top_view(project: dict, clip: dict | None, direction_index: int,
+                    source_frame: int, house_on: bool = True,
+                    top_span: float | None = None,
+                    damage_layer: str | None = None) -> dict:
+    """Render the current pose with an orthographic top camera at the origin.
+
+    The returned metadata describes how a drag in this top-view image maps back
+    to the project's stored canvas offsets.  The image is intentionally not
+    cached: it is a positioning tool, not part of the animation preview cache.
+    """
+    material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
+    if not material_map:
+        raise BlenderError("没有可渲染的贴图；请检查贴图路径")
+    pid = project["id"]
+    cache = data_root() / "cache" / "previews" / pid
+    cache.mkdir(parents=True, exist_ok=True)
+    out = cache / f"top_{direction_index}_{int(source_frame)}_{uuid.uuid4().hex[:8]}.png"
+    extra = {"view": "top"}
+    if top_span:
+        extra["top_span"] = float(top_span)
+    result = render_single_raw(
+        project, material_map, clip, direction_index, source_frame, "body", out,
+        damage_layer=damage_layer, supersample=1, draft=False, extra_canvas=extra,
+    )
+    im = Image.open(out).convert("RGBA")
+    return {
+        "image": _save_base64_png(im),
+        "width": im.width,
+        "height": im.height,
+        "top": result.get("top_view") or {},
+    }
+
+
+def _save_base64_png(im: Image.Image) -> str:
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def cut_shadow_by_body(shadow: Image.Image, body: Image.Image) -> Image.Image:
+    """Cut the model-body silhouette out of a ground shadow frame.
+
+    RA2Scripts assigns a matte-shadow material to the body and removes the
+    body pixels from the shadow image; the remaining pixels are only the
+    ground shadow.  Subtract the body's camera-space alpha mask from the
+    projected shadow mask.
+    """
+    shadow = shadow.convert("RGBA")
+    body = body.convert("RGBA")
+    if body.size != shadow.size:
+        body = body.resize(shadow.size, Image.Resampling.BILINEAR)
+    sa = np.asarray(shadow, dtype=np.float32).copy()
+    ba = np.asarray(body, dtype=np.float32)
+    a = sa[..., 3] * (1.0 - ba[..., 3] / 255.0)
+    sa[..., 0:3] = 0.0
+    sa[..., 3] = np.clip(a, 0.0, 255.0)
+    return Image.fromarray(np.round(sa).astype(np.uint8), "RGBA")
+
+
+def binary_shadow_mask(shadow: Image.Image, threshold: int = 64) -> Image.Image:
+    """Return a pure on/off shadow: black RGB with alpha 0 or 255.
+
+    The game shadow palette has no soft coverage or intensity; every animated
+    shadow pixel is either present or absent.  Thresholding here also removes
+    the tiny antialiased fringe from the flattened-geometry EEVEE pass.
+    """
+    shadow = shadow.convert("RGBA")
+    arr = np.asarray(shadow, dtype=np.uint8).copy()
+    out = np.zeros_like(arr)
+    out[..., 3] = np.where(arr[..., 3] >= int(threshold), 255, 0)
+    return Image.fromarray(out, "RGBA")
+
+
+def preview_layers_payload(layers: dict) -> dict:
+    shadow = layers.get("shadow")
+    composite = layers["composite"]
+    return {
+        "image": _save_base64_png(composite),
+        "body": _save_base64_png(layers["body"]),
+        "shadow": _save_base64_png(shadow) if shadow is not None else None,
+        "width": int(layers.get("width", 512)),
+        "height": int(layers.get("height", 512)),
+        "quality": layers.get("quality", "draft"),
+        "include_shadow": bool(layers.get("include_shadow")),
+    }
+
+
+def render_preview_layers(project: dict, clip: dict | None, direction_index: int = 0,
+                          source_frame: int = 0, include_shadow: bool = True,
+                          house_on: bool = True, damage_layer: str | None = None,
+                          quality: str = "draft") -> dict:
+    """Render body, cut shadow and their composite for one preview frame.
+
+    Draft and final differ in resolution/sampling (and shadow sample count),
+    but both go through the same base scene, camera, material and cut rules.
+    The preview cache stores these separate layers so the UI can show either
+    the composite, the body alone, or the shadow frame alone.
+    """
+    quality = "final" if quality == "final" else "draft"
+    pid = project["id"]
+    cache = data_root() / "cache" / "previews" / pid
+    cache.mkdir(parents=True, exist_ok=True)
+    tag = (f"{clip.get('id') if clip else 'main'}_{direction_index}_{source_frame}_"
+           f"{int(include_shadow)}_{int(house_on)}_{damage_layer or 'normal'}_{quality}_{uuid.uuid4().hex[:8]}")
+    raw_body = cache / f"{tag}_body_raw.png"
+    raw_shadow = cache / f"{tag}_shadow_raw.png"
+    mat = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
+    if not mat:
+        raise BlenderError("没有可渲染的贴图；请检查贴图路径")
+    if include_shadow:
+        render_pair_raw(
+            project, mat, clip, direction_index, source_frame, raw_body, raw_shadow,
+            damage_layer, body_supersample=1 if quality == "draft" else None,
+            draft=quality == "draft",
+        )
+    else:
+        render_single_raw(project, mat, clip, direction_index, source_frame, "body", raw_body, damage_layer,
+                          supersample=1 if quality == "draft" else None,
+                          draft=quality == "draft")
+    canvas = project.get("canvas") or {}
+    w = int(canvas.get("width", 512))
+    h = int(canvas.get("height", 512))
+    body_im = Image.open(raw_body)
+    if quality == "draft" and body_im.size != (w, h):
+        # Draft cache is a low-precision preview; bilinear upscale is orders
+        # of magnitude cheaper than the Catmull-Rom kernel used for finals.
+        body = body_im.resize((w, h), Image.Resampling.BILINEAR)
+    else:
+        body = catmull_rom_resize(body_im, w, h)
+    shadow = None
+    base = body.copy()
+    if include_shadow:
+        shadow = Image.open(raw_shadow).convert("RGBA")
+        if shadow.size != (w, h):
+            shadow = shadow.resize((w, h), Image.Resampling.NEAREST)
+        if not bool(project.get("fullShadow", project.get("baseScene") == "air")):
+            shadow = cut_shadow_by_body(shadow, body)
+        shadow = binary_shadow_mask(shadow)
+        # Hard black shadow behind the body, matching the final composite.
+        base = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        base.alpha_composite(shadow)
+        base.alpha_composite(body)
+    raw_body.unlink(missing_ok=True)
+    if include_shadow:
+        raw_shadow.unlink(missing_ok=True)
+    return {"body": body, "shadow": shadow, "composite": base, "width": w, "height": h,
+            "quality": quality, "include_shadow": bool(include_shadow)}
+
+
+def preview(project: dict, clip: dict | None, direction_index: int = 0, source_frame: int = 0,
+            include_shadow: bool = True, house_on: bool = True, damage_layer: str | None = None,
+            quality: str = "draft"):
+    """Backward-compatible wrapper returning the composite preview image."""
+    layers = render_preview_layers(project, clip, direction_index, source_frame, include_shadow,
+                                   house_on, damage_layer, quality)
+    base = layers["composite"]
+    return base, _save_base64_png(base)
+
+
+def cleanup_project_workers(project_id: str):
+    close_worker(project_id)

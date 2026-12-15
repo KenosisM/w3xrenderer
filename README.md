@@ -1,0 +1,115 @@
+# W3X → Blender → RA2 SHP 工具
+
+把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工作台。
+
+完整界面和操作说明见 [README_WEB.md](README_WEB.md)，设计与实现记录见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+## 功能
+
+- 扫描 W3X 模型目录，载入动画与贴图。
+- Blender 后台渲染正交相机帧，支持超采样、光照、模型朝向与画布平移。
+- 逐动画设置源帧范围、输出帧数、方向数和动作类型。
+- 硬二值影子帧，按 SHP 类型自动处理本体挖空 / 飞行器全投影。
+- 所属色遮罩、受损贴图，以及 C&C3/C&C4 `RecolorTexture` 一键预填。
+- 从待机 8 帧提取调色盘，手动编辑、导入/导出 `.pal`；所属色可自定义。
+- 导出 PNG 帧序列、`palette.pal`、`manifest.json`。
+- 通过内置 ImageShaper 打包 RLE-Zero SHP，并写出坦克/飞行器/步兵的配套 INI。
+- 建筑输出 4 个方向组的 SHP，可进驻建筑输出 8 帧主文件。
+
+## 环境要求
+
+- Windows 10/11。
+- Python 3.10+。
+- Blender（在首次启动设置里指定可执行文件；当前按 5.3.0 验证）。
+- 原始 W3X / DDS / 贴图资源由使用者自行准备。
+
+Python 依赖：
+
+```powershell
+pip install -r requirements.txt
+```
+
+`ImageShaper.exe` 和 `MakeSKN.exe` 已随仓库放入 `bin/`；Blender 不随仓库分发。
+
+## 快速开始
+
+```powershell
+git clone https://github.com/KenosisM/w3xrenderer.git
+cd w3xrenderer
+pip install -r requirements.txt
+.\start_workbench.bat
+```
+
+也可以直接启动服务：
+
+```powershell
+python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
+```
+
+然后打开 `http://127.0.0.1:17650`。
+
+首次启动会弹出“首次启动设置”，需要确认：
+
+- Blender 可执行文件（必填）。
+- ImageShaper、MakeSKN 路径（默认使用 `bin/` 内置文件）。
+- 数据目录（默认 `data/`）。
+- 输出目录（默认 `output/`）。
+
+设置写入 `config/user.json`；该文件是本机配置，已在 `.gitignore` 中忽略。清空它可重新触发首次启动设置。
+
+## 基本流程
+
+1. 填入模型目录，选择 SHP 类型：坦克 / 步兵 / 建筑 / 飞行器。
+2. 确认主容器和动画列表，启用需要的动作。
+3. 调整画布、模型大小、朝向、所属色、材质和预览背景。
+4. 需要时绘制所属色遮罩、受损贴图，或从待机 8 帧取色。
+5. 点击“渲染全部帧”。
+
+右侧“所属色”的色块或 `#RRGGBB` 输入框可自定义所属色，修改后会自动重建色盘 16–31；色盘页也可以手动编辑。自动取色会保留手工修改的 16–31 和 240–255。
+
+## 输出结构
+
+```text
+output/<baseName>_<timestamp>/
+  manifest.json
+  palette.pal
+  <baseName>.shp              # 坦克/飞行器/步兵单文件
+  <baseName>.ini              # 坦克/飞行器/步兵的 art / Sequence INI
+  groups/main/frames/0000.png ...
+```
+
+- 建筑每组方向输出 `<baseName>_<group>.shp`，例如 `_main_1.shp`。
+- 坦克 / 飞行器 / 步兵：普通帧在前，影子帧在后。
+- SHP 使用项目当前调色盘；如果色盘还没提取，导出前会自动从待机 8 帧取色。
+- SHP 打包前会按 alpha 预转为索引 PNG，并校验没有空帧；ImageShaper 产生的受限 ACL 也会在导出时重置，普通用户可正常打开。
+- 打开 SHP 查看颜色时，需要在 SHP Builder 里加载同目录的 `palette.pal`；SHP 本身只存索引，不嵌入调色盘。
+
+## 命令行原型
+
+仓库仍保留最早的命令行入口 `w3x2shp.py` 和批处理脚本，但当前主要使用 Web 工作台。命令行入口的参数和行为见脚本头部说明。
+
+## 仓库结构
+
+```text
+w3xrenderer/
+  start_workbench.bat         启动 Web 工作台
+  w3x2shp.py                  命令行原型
+  config/                     默认配置、动作映射、基准场景
+  blender/                    Blender 导入与渲染 worker
+  w3xrenderer/                FastAPI 服务、渲染调度、序列 / SHP 导出
+  bin/                        内置 MakeSKN / ImageShaper
+  MakeSKN/                    MakeSKN 源码
+  docs/                       设计与界面参考
+```
+
+## 当前限制
+
+- 建筑工作动画组、建筑 INI 生成尚未接入；建筑目前只导出方向组主 SHP。
+- SHP 的 house/emissive 硬索引后处理尚未完成；当前索引由自定义调色盘的最近色映射决定。
+- 批量队列和多工程调度尚未接入。
+- “在渲染图上画自发光区域并映射回贴图”后续再做。
+- 64/128 向序列 INI 是模板推广，需在实际游戏环境中验证。
+
+## 内置第三方工具
+
+`bin/ImageShaper/` 和 `bin/MakeSKN.exe` 为随项目分发的第三方工具，相关权利归原作者；`MakeSKN/` 保留其源码。本项目不修改这些工具的内置许可。
