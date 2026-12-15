@@ -298,6 +298,12 @@ class RenderWorker:
         self.light_original_angles = []
         self.light_base_rotations = []
         self.rig_orbit = 0.0
+        self.source_kind = "w3x"
+        self.glb_file = None
+        self.m3_actions = {}
+        self.m3_action_owner = None
+        self.m3_action_owners = []
+        self.m3_root = None
 
     # -- scene setup -------------------------------------------------------
     def _clear_scene(self):
@@ -310,6 +316,12 @@ class RenderWorker:
         self.shadow_plane = None
         self.offset_root = None
         self.rot_root = None
+        self.source_kind = "w3x"
+        self.glb_file = None
+        self.m3_actions = {}
+        self.m3_action_owner = None
+        self.m3_action_owners = []
+        self.m3_root = None
         self.loaded = False
 
     def _setup_world_and_lights(self, lighting: dict, scene_preset=None):
@@ -439,30 +451,53 @@ class RenderWorker:
         verts_chunks = []
         tris_chunks = []
         offset = 0
+        depsgraph = bpy.context.evaluated_depsgraph_get() if self.source_kind == "m3" else None
         for rec in self.objects:
             obj = rec["obj"]
             if obj.hide_render:
                 continue
-            mesh = obj.data
-            mesh.calc_loop_triangles()
-            tris = rec.get("shadow_tris")
-            if tris is None:
-                tri_count = len(mesh.loop_triangles)
+            if self.source_kind == "m3":
+                eo = obj.evaluated_get(depsgraph)
+                em = eo.to_mesh()
+                em.calc_loop_triangles()
+                tri_count = len(em.loop_triangles)
                 if tri_count:
                     flat = np.empty(tri_count * 3, dtype=np.int32)
-                    mesh.loop_triangles.foreach_get("vertices", flat)
+                    em.loop_triangles.foreach_get("vertices", flat)
                     tris = flat.reshape(-1, 3)
                 else:
                     tris = np.zeros((0, 3), dtype=np.int32)
-                rec["shadow_tris"] = tris
-            if len(tris) == 0:
-                continue
-            count = len(mesh.vertices)
-            co = np.empty(count * 3, dtype=np.float32)
-            mesh.vertices.foreach_get("co", co)
-            co = co.reshape(-1, 3)
-            mw = np.asarray(obj.matrix_world, dtype=np.float32)
-            world = co @ mw[:3, :3].T + mw[:3, 3]
+                if len(tris) == 0:
+                    eo.to_mesh_clear()
+                    continue
+                count = len(em.vertices)
+                co = np.empty(count * 3, dtype=np.float32)
+                em.vertices.foreach_get("co", co)
+                co = co.reshape(-1, 3)
+                mw = np.asarray(eo.matrix_world, dtype=np.float32)
+                world = co @ mw[:3, :3].T + mw[:3, 3]
+                eo.to_mesh_clear()
+            else:
+                mesh = obj.data
+                mesh.calc_loop_triangles()
+                tris = rec.get("shadow_tris")
+                if tris is None:
+                    tri_count = len(mesh.loop_triangles)
+                    if tri_count:
+                        flat = np.empty(tri_count * 3, dtype=np.int32)
+                        mesh.loop_triangles.foreach_get("vertices", flat)
+                        tris = flat.reshape(-1, 3)
+                    else:
+                        tris = np.zeros((0, 3), dtype=np.int32)
+                    rec["shadow_tris"] = tris
+                if len(tris) == 0:
+                    continue
+                count = len(mesh.vertices)
+                co = np.empty(count * 3, dtype=np.float32)
+                mesh.vertices.foreach_get("co", co)
+                co = co.reshape(-1, 3)
+                mw = np.asarray(obj.matrix_world, dtype=np.float32)
+                world = co @ mw[:3, :3].T + mw[:3, 3]
             t = (float(ground_z) - world[:, 2]) / lz
             projected = np.empty((count, 3), dtype=np.float32)
             projected[:, 0] = world[:, 0] + t * lx
@@ -512,6 +547,9 @@ class RenderWorker:
         self.rotation_pre_multiply = bool(payload.get("rotation_pre_multiply", False))
         self.translation_absolute = bool(payload.get("translation_absolute", False))
         scene = self.scene
+        self.source_kind = payload.get("source_kind") or "w3x"
+        if self.source_kind == "m3":
+            return self._load_glb(payload, t0)
         self.container_file = Path(payload["container_file"])
         wanted = payload.get("container_id") or ""
         only_ids = set(payload.get("mesh_ids") or [])
@@ -705,6 +743,155 @@ class RenderWorker:
             pass
         scene.view_settings.exposure = 0.0
         scene.view_settings.gamma = 1.0
+
+    def _load_glb(self, payload: dict, t0: float):
+        self.source_kind = "m3"
+        self.glb_file = Path(payload["glb_file"])
+        if not self.glb_file.is_file():
+            raise RuntimeError("GLB file not found: " + str(self.glb_file))
+        self.scene.render.fps = 30
+        bpy.ops.import_scene.gltf(filepath=str(self.glb_file))
+        scene = self.scene
+        for coll in bpy.data.collections:
+            if coll.name == "glTF_not_exported":
+                coll.hide_render = True
+                for obj in coll.objects:
+                    obj.hide_render = True
+        model_objects = []
+        for obj in scene.objects:
+            if obj.type not in ("MESH", "ARMATURE"):
+                continue
+            if any(c.name == "glTF_not_exported" for c in obj.users_collection):
+                continue
+            model_objects.append(obj)
+        meshes = [o for o in model_objects if o.type == "MESH"]
+        armatures = [o for o in model_objects if o.type == "ARMATURE"]
+        if not meshes:
+            raise RuntimeError("no renderable mesh in GLB: " + str(self.glb_file))
+
+        self.m3_actions = {a.name: a for a in bpy.data.actions}
+        owners = [
+            o for o in scene.objects
+            if o.animation_data and (o.animation_data.action or o.animation_data.nla_tracks)
+        ]
+        self.m3_action_owners = owners
+        self.m3_action_owner = next((o for o in owners if o.type == "ARMATURE"),
+                                    owners[0] if owners else None)
+        for obj in owners:
+            ad = obj.animation_data
+            ad.use_nla = False
+            for track in list(ad.nla_tracks):
+                ad.nla_tracks.remove(track)
+            ad.action = None
+        scene.frame_set(0)
+        bpy.context.view_layer.update()
+
+        deps = bpy.context.evaluated_depsgraph_get()
+        point_sets = []
+        for obj in meshes:
+            eo = obj.evaluated_get(deps)
+            em = eo.to_mesh()
+            co = np.empty(len(em.vertices) * 3, dtype=np.float32)
+            em.vertices.foreach_get("co", co)
+            co = co.reshape(-1, 3)
+            mw = np.asarray(eo.matrix_world, dtype=np.float32)
+            point_sets.append(co @ mw[:3, :3].T + mw[:3, 3])
+            eo.to_mesh_clear()
+        if not point_sets:
+            raise RuntimeError("no vertices in GLB: " + str(self.glb_file))
+        points = np.concatenate(point_sets, axis=0)
+        lo = points.min(axis=0)
+        hi = points.max(axis=0)
+        center = (lo + hi) * 0.5
+        radius = float(np.linalg.norm(points - center, axis=1).max())
+
+        # Parent the imported hierarchy under one empty so the existing camera
+        # orbit and canvas offsets can move it without touching the armature.
+        roots = set()
+        for obj in model_objects:
+            root = obj
+            while root.parent is not None:
+                root = root.parent
+            roots.add(root)
+        self.m3_root = bpy.data.objects.new("M3Root", None)
+        scene.collection.objects.link(self.m3_root)
+        for root in roots:
+            world = root.matrix_world.copy()
+            root.parent = self.m3_root
+            root.matrix_world = world
+        self.m3_root.location = Vector((-float(center[0]), -float(center[1]), -float(lo[2])))
+        self.center = Vector((0.0, 0.0, 0.0))
+        self.radius = max(radius, 0.001)
+        self.min_z = 0.0
+        self.objects = [{"obj": obj, "mesh_id": obj.name} for obj in meshes]
+
+        self._setup_world_and_lights(self.light_cfg, self.scene_preset)
+        self._capture_light_rig()
+        self._setup_camera_lights()
+        self.m3_root.parent = self.rot_root
+        self._setup_render_common()
+        self.loaded = True
+        return {
+            "container_id": payload.get("container_id", ""),
+            "hierarchy": payload.get("container_id", ""),
+            "mesh_ids": [o.name for o in meshes],
+            "bones": sum(len(a.data.bones) for a in armatures),
+            "actions": sorted(self.m3_actions),
+            "bounds": {"min": [float(lo[0] - center[0]), float(lo[1] - center[1]), 0.0],
+                       "max": [float(hi[0] - center[0]), float(hi[1] - center[1]), float(hi[2] - lo[2])],
+                       "center": [0.0, 0.0, 0.0], "radius": self.radius},
+            "elapsed_sec": time.time() - t0,
+        }
+
+    def _reset_m3_pose(self):
+        for obj in self.m3_action_owners:
+            ad = obj.animation_data
+            if ad is not None:
+                try:
+                    ad.use_nla = False
+                except Exception:
+                    pass
+                ad.action = None
+        self.scene.frame_set(0)
+        bpy.context.view_layer.update()
+
+    def _apply_m3_action(self, action_name: str, frame: int):
+        action = self.m3_actions.get(action_name)
+        if action is None:
+            raise RuntimeError("M3 animation not found in GLB: " + str(action_name))
+        applied = 0
+        for obj in self.m3_action_owners:
+            ad = obj.animation_data
+            if ad is None:
+                continue
+            slot = None
+            try:
+                slots = list(action.slots)
+            except Exception:
+                slots = []
+            for candidate in slots:
+                ident = str(getattr(candidate, "identifier", "") or "").lower()
+                if obj.name.lower() in ident:
+                    slot = candidate
+                    break
+            if slots and slot is None:
+                # Single-slot armature actions are the normal glTF case.
+                if len(slots) == 1:
+                    slot = slots[0]
+                else:
+                    continue
+            ad.use_nla = False
+            ad.action = action
+            if slot is not None and hasattr(ad, "action_slot"):
+                try:
+                    ad.action_slot = slot
+                except Exception:
+                    pass
+            applied += 1
+        if not applied:
+            raise RuntimeError("M3 animation has no action slot for this armature: " + str(action_name))
+        self.scene.frame_set(int(frame))
+        bpy.context.view_layer.update()
 
     # -- hierarchy / animation --------------------------------------------
     def _skin_rest_geometry(self, info):
@@ -1431,11 +1618,17 @@ class RenderWorker:
         out.parent.mkdir(parents=True, exist_ok=True)
 
         # material visibility + material creation
-        self._apply_materials(mat_map, toggles)
-        if animation:
-            self._apply_pose(Path(animation["file"]), int(animation.get("frame", 0)))
+        if self.source_kind == "m3":
+            if animation and animation.get("action"):
+                self._apply_m3_action(str(animation["action"]), int(animation.get("frame", 0)))
+            else:
+                self._reset_m3_pose()
         else:
-            self._apply_pose(None, 0)
+            self._apply_materials(mat_map, toggles)
+            if animation:
+                self._apply_pose(Path(animation["file"]), int(animation.get("frame", 0)))
+            else:
+                self._apply_pose(None, 0)
 
         # RA2Scripts keeps the unit itself at the origin and rotates the
         # camera/light rig (the center dummy) around it.  Do the same here so

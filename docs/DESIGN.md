@@ -11,7 +11,7 @@ UI 线框：`docs/assets/ui_wireframe_main.png`、`docs/assets/ui_wireframe_pain
 
 ### 0.1 最终目标
 
-做一个本地可运行的 Web 工具：载入从 RA3 / C&C3 / C&C4 提取的 W3X 模型，完成动画、相机、灯光、所属色、受损和自发光处理后，按 RA2 的帧约定产出图像序列、调色盘和序列配置，最终经 ImageShaper 生成 SHP。
+做一个本地可运行的 Web 工具：载入从 RA3 / C&C3 / C&C4 提取的 W3X 模型，以及 SC2 的 M3 模型，完成动画、相机、灯光、所属色、受损和自发光处理后，按 RA2 的帧约定产出图像序列、调色盘和序列配置，最终经 ImageShaper 生成 SHP。
 
 ### 0.2 下一阶段（M1）的验收终点
 
@@ -95,6 +95,14 @@ FastAPI 本地服务（127.0.0.1）
 - 预览任务和完整渲染任务分开排队；新的预览请求会取消/合并未开始或过期的预览。选中动作/方向后在后台缓存本轮源帧（本体/影子/合成），预览优先读缓存。
 - 完整渲染任务持有一个快照（项目参数 + 遮罩 + 色盘）；渲染期间修改 UI 不影响正在进行的任务。
 - Worker 通过子进程管理；异常退出时 JobManager 标记失败并可重启 worker。
+
+### 2.3 SC2 M3 输入
+
+- 源目录含 `.m3` 且没有 `.w3x` 时进入 M3 工程；多个 M3 通过“主容器”切换。
+- `m3-to-glb` 先转换为 GLB：每个 M3 动画在 GLB 中已是独立 animation，Blender 导入后创建对应 Action；工作台按 30 fps 把每个 Action 的时长换算成源帧数，左侧列表逐个列出。
+- M3 片段不自动映射动作类型（`actionType` 为空）；名称像 `Stand` 的片段只作为待机、取色和默认预览来源。
+- 纹理目录优先取设置里的 `m3_texture_dir`；为空时从模型目录向上查找最近的 `Textures`。
+- Blender worker 对 GLB 走独立加载路径：使用 glTF 材质/骨架/Action，移除导入器生成的 NLA 轨道后按 clip 切 Action；影子 pass 使用 depsgraph 求值后的蒙皮几何，保证动画姿态正确。
 
 ---
 

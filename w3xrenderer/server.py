@@ -116,8 +116,10 @@ def api_settings():
     cfg = load_app_config()
     raw_paths = {
         "blender": cfg.get("blender", ""),
-        "makeskn_exe": cfg.get("makeskn_exe", "bin/MakeSKN.exe"),
-        "imageshaper_exe": cfg.get("imageshaper_exe", "bin/ImageShaper/ImageShaper.exe"),
+            "makeskn_exe": cfg.get("makeskn_exe", "bin/MakeSKN.exe"),
+            "imageshaper_exe": cfg.get("imageshaper_exe", "bin/ImageShaper/ImageShaper.exe"),
+            "m3_to_glb_exe": cfg.get("m3_to_glb_exe", "bin/m3-to-glb/m3-to-glb.exe"),
+            "m3_texture_dir": cfg.get("m3_texture_dir", ""),
         "data_root": cfg.get("data_root", "data"),
         "output_root": cfg.get("output_root", "output"),
     }
@@ -153,12 +155,15 @@ def api_settings_paths(payload: dict = Body(...)):
     blender = value_of("blender", "Blender 可执行文件")
     makeskn = value_of("makeskn_exe", "MakeSKN 可执行文件")
     imageshaper = value_of("imageshaper_exe", "ImageShaper 可执行文件")
+    m3_to_glb = value_of("m3_to_glb_exe", "M3 转换器")
+    m3_texture_dir = value_of("m3_texture_dir", "SC2 贴图目录", required=False)
     data_dir = value_of("data_root", "数据目录", required=False) or "data"
     output_dir = value_of("output_root", "输出目录", required=False) or "output"
     for key, label, raw in (
         ("blender", "Blender 可执行文件", blender),
         ("makeskn_exe", "MakeSKN 可执行文件", makeskn),
         ("imageshaper_exe", "ImageShaper 可执行文件", imageshaper),
+        ("m3_to_glb_exe", "M3 转换器", m3_to_glb),
     ):
         p = resolve_config_path(raw)
         if not p.is_file():
@@ -175,8 +180,13 @@ def api_settings_paths(payload: dict = Body(...)):
         output_path.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise HTTPException(400, f"无法创建输出目录：{output_path}（{exc}）")
-    if not output_path.is_dir():
-        raise HTTPException(400, f"输出目录不是文件夹：{output_path}")
+        if not output_path.is_dir():
+            raise HTTPException(400, f"输出目录不是文件夹：{output_path}")
+        m3_texture_path = None
+        if m3_texture_dir:
+            m3_texture_path = resolve_config_path(m3_texture_dir)
+            if not m3_texture_path.is_dir():
+                raise HTTPException(400, f"SC2 贴图目录不存在：{m3_texture_path}")
 
     old = load_app_config()
     old_blender = str(resolve_config_path(old.get("blender", ""))) if old.get("blender") else ""
@@ -187,7 +197,9 @@ def api_settings_paths(payload: dict = Body(...)):
         save_user_config({
             "blender": blender,
             "makeskn_exe": makeskn,
-            "imageshaper_exe": imageshaper,
+                "imageshaper_exe": imageshaper,
+                "m3_to_glb_exe": m3_to_glb,
+                "m3_texture_dir": m3_texture_dir,
             "data_root": data_dir,
             "output_root": output_dir,
             "setupComplete": True,
@@ -293,6 +305,8 @@ def api_project(pid: str):
 @app.get("/api/projects/{pid}/parts")
 def api_project_parts(pid: str):
     p = _load(pid)
+    if p.get("sourceKind") == "m3":
+        return {"parts": [], "ignoredMeshes": p.get("ignoredMeshes") or []}
     work_file = Path(p["workDir"]) / p.get("primaryContainerFile", "")
     if not work_file.is_file():
         raise HTTPException(404, "主容器文件不存在")
@@ -638,7 +652,7 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
         directions = [int(round(i * step)) % total_dirs for i in range(sample_count)]
         directions = sorted(set(directions))
         mat = tex.build_material_map(p, house_color_on=False, damage_layer=None)
-        if not mat:
+        if not mat and p.get("sourceKind") != "m3":
             raise ValueError("没有可渲染的贴图")
         cache = data_root() / "cache" / "palette_extract" / pid
         cache.mkdir(parents=True, exist_ok=True)

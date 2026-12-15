@@ -5,7 +5,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const ASSET_LABELS = { vehicle: "坦克", infantry: "步兵", building: "建筑", air: "飞行器" };
-const GAME_LABELS = { ra3: "RA3", cnc3: "C&C3", cnc4: "C&C4", unknown: "未知" };
+const GAME_LABELS = { ra3: "RA3", cnc3: "C&C3", cnc4: "C&C4", sc2: "SC2", unknown: "未知" };
 const LAYER_LABELS = { house: "所属色", light: "轻损", heavy: "重损", empty_damaged: "空受损", occupied_damaged: "进驻受损" };
 const LAYER_DESCS = {
   house: "只标记所属色区域；渲染时按正片叠底/颜色模式改色，底层纹理保留，最终写色盘 16–31。",
@@ -972,9 +972,11 @@ function renderClipPanel() {
     return (a.file || "").localeCompare(b.file || "");
   });
   count.textContent = `(${clips.length})`;
-  hint.textContent = "点击动作 → 在下方打开帧选择器";
+  hint.textContent = S.project?.sourceKind === "m3"
+    ? "M3 动画已自动拆分；动作类型需手动选择。点击动作 → 在下方打开帧选择器"
+    : "点击动作 → 在下方打开帧选择器";
   if (!clips.length) {
-    body.innerHTML = `<div class="empty">目录里没有找到 W3DAnimation。</div>`;
+    body.innerHTML = `<div class="empty">${S.project?.sourceKind === "m3" ? "GLB 里没有找到动画。" : "目录里没有找到 W3DAnimation。"}</div>`;
     return;
   }
   const rows = clips.map(c => {
@@ -1067,7 +1069,8 @@ function actionOptions(current) {
   const set = new Set(ACTION_TYPES);
   if (current) set.add(current);
   for (const c of (S.project?.clips || [])) if (c.actionType) set.add(c.actionType);
-  return Array.from(set).map(a => `<option value="${esc(a)}" ${a === current ? "selected" : ""}>${esc(a)}</option>`).join("");
+  return `<option value="" ${!current ? "selected" : ""}>—</option>` +
+    Array.from(set).map(a => `<option value="${esc(a)}" ${a === current ? "selected" : ""}>${esc(a)}</option>`).join("");
 }
 
 function renderTimeline() {
@@ -2173,9 +2176,11 @@ function pathsFormHtml(prefix, settings) {
   return `${field("Blender", "Blender", paths.blender, "请填写 blender.exe 的完整路径", resolved.blender || "")}
     ${field("ImageShaper", "ImageShaper", paths.imageshaper_exe || "bin/ImageShaper/ImageShaper.exe", "bin/ImageShaper/ImageShaper.exe", "已随包内置；通常不用改")}
     ${field("MakeSKN", "MakeSKN", paths.makeskn_exe || "bin/MakeSKN.exe", "bin/MakeSKN.exe", "已随包内置；通常不用改")}
+    ${field("M3ToGlb", "M3 转换器", paths.m3_to_glb_exe || "bin/m3-to-glb/m3-to-glb.exe", "bin/m3-to-glb/m3-to-glb.exe", "SC2 M3 → GLB；已随包内置")}
+    ${field("M3TextureDir", "SC2 贴图目录", paths.m3_texture_dir || "", "", "可选；留空时从模型目录向上查找 Textures 文件夹")}
     ${field("DataRoot", "数据目录", paths.data_root || "data", "data", "项目、缓存放这里；相对路径按程序目录解析")}
     ${field("OutputRoot", "输出目录", paths.output_root || "output", "output", "SHP、INI、PNG、色盘和 manifest 导出到这里；相对路径按程序目录解析")}
-    <div class="panel-note">ImageShaper 与 MakeSKN 已随包内置；相对路径按程序目录解析。Blender 必须指向已有的 blender.exe。</div>`;
+    <div class="panel-note">ImageShaper、MakeSKN 和 M3 转换器已随包内置；相对路径按程序目录解析。Blender 必须指向已有的 blender.exe。</div>`;
 }
 
 function collectPathsForm(prefix) {
@@ -2184,6 +2189,8 @@ function collectPathsForm(prefix) {
     blender: val("Blender"),
     makeskn_exe: val("MakeSKN"),
     imageshaper_exe: val("ImageShaper"),
+    m3_to_glb_exe: val("M3ToGlb"),
+    m3_texture_dir: val("M3TextureDir"),
     data_root: val("DataRoot") || "data",
     output_root: val("OutputRoot") || "output",
   };
@@ -2230,7 +2237,7 @@ function openFirstRunSetup() {
   S.setupRequired = true;
   openModal("首次启动设置", `
     <div class="setup-box">
-      <div class="panel-note">先把运行环境配置好：选择 Blender 可执行文件，确认内置 ImageShaper / MakeSKN 路径、数据目录和输出目录。保存后即可开始扫描模型；以后可在“设置”页修改。</div>
+      <div class="panel-note">先把运行环境配置好：选择 Blender 可执行文件，确认内置 ImageShaper / MakeSKN / M3 转换器路径、数据目录和输出目录。保存后即可开始扫描模型；以后可在“设置”页修改。</div>
       ${pathsFormHtml("setup", S.settings)}
       <div class="form-row">
         <button class="btn primary" id="setupSave">保存并开始使用</button>

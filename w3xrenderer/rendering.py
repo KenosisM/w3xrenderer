@@ -228,7 +228,8 @@ def get_worker(project: dict) -> BlenderWorker:
     mesh_ids = [m for m in all_mesh_ids if m not in ignored]
     if all_mesh_ids and not mesh_ids:
         raise BlenderError("所有模型部件都被忽略了")
-    load_key = (project.get("primaryContainer", "") + "|" + ",".join(mesh_ids) +
+    load_key = (project.get("sourceKind", "w3x") + "|" + project.get("primaryContainer", "") +
+                "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
     with _WORKER_LOCK:
         if pid in _WORKERS and _LOAD_KEYS.get(pid) == load_key:
@@ -246,14 +247,18 @@ def get_worker(project: dict) -> BlenderWorker:
         if not primary:
             raise BlenderError("project has no primary container file")
         work_dir = Path(project["workDir"])
+        source_kind = project.get("sourceKind") or "w3x"
         payload = {
             "container_file": str(work_dir / primary),
+            "source_kind": source_kind,
             "container_id": project.get("primaryContainer", ""),
             "mesh_ids": mesh_ids,
             "elevation": 30.0,
             "lighting": (load_app_config().get("lighting") or {}),
             "scene_preset": worker_scene_payload(project.get("baseScene", "infantry")),
         }
+        if source_kind == "m3":
+            payload["glb_file"] = str(work_dir / project["glbFile"])
         w.call("load", payload, timeout=180)
         _WORKERS[pid] = w
         _LOAD_KEYS[pid] = load_key
@@ -376,8 +381,11 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
-    if clip and clip.get("file"):
-        anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
+    if clip:
+        if project.get("sourceKind") == "m3":
+            anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
+        elif clip.get("file"):
+            anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     payload = _render_payload(project, clip, material_map, anim, direction_index, kind, output,
                               source_frame=source_frame, damage_layer=damage_layer,
                               extra_canvas=extra_canvas)
@@ -398,8 +406,11 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
-    if clip and clip.get("file"):
-        anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
+    if clip:
+        if project.get("sourceKind") == "m3":
+            anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
+        elif clip.get("file"):
+            anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     body = _render_payload(
         project, clip, material_map, anim, direction_index, "body", body_output,
         source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
@@ -427,7 +438,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
     cached: it is a positioning tool, not part of the animation preview cache.
     """
     material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
-    if not material_map:
+    if not material_map and project.get("sourceKind") != "m3":
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
     pid = project["id"]
     cache = data_root() / "cache" / "previews" / pid
@@ -523,7 +534,7 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
     raw_body = cache / f"{tag}_body_raw.png"
     raw_shadow = cache / f"{tag}_shadow_raw.png"
     mat = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
-    if not mat:
+    if not mat and project.get("sourceKind") != "m3":
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
     if include_shadow:
         render_pair_raw(

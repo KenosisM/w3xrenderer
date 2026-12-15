@@ -1,12 +1,13 @@
-# W3X → Blender → RA2 SHP 工具
+# W3X / M3 → Blender → RA2 SHP 工具
 
-把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工作台。
+把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型，以及《星际争霸 2》的 M3 模型，转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工作台。
 
 完整界面和操作说明见 [README_WEB.md](README_WEB.md)，设计与实现记录见 [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 功能
 
 - 扫描 W3X 模型目录，载入动画与贴图。
+- 扫描 SC2 M3 模型目录；每个 M3 动画拆成独立 clip 列在左侧，不自动猜动作类型。
 - Blender 后台渲染正交相机帧，支持超采样、光照、模型朝向与画布平移。
 - 逐动画设置源帧范围、输出帧数、方向数和动作类型。
 - 硬二值影子帧，按 SHP 类型自动处理本体挖空 / 飞行器全投影。
@@ -21,7 +22,7 @@
 - Windows 10/11。
 - Python 3.10+。
 - Blender（在首次启动设置里指定可执行文件；当前按 5.3.0 验证）。
-- 原始 W3X / DDS / 贴图资源由使用者自行准备。
+- 原始 W3X / M3 / DDS / 贴图资源由使用者自行准备。
 
 Python 依赖：
 
@@ -29,7 +30,7 @@ Python 依赖：
 pip install -r requirements.txt
 ```
 
-`ImageShaper.exe` 和 `MakeSKN.exe` 已随仓库放入 `bin/`；Blender 不随仓库分发。
+`ImageShaper.exe`、`MakeSKN.exe` 和 M3 转换器 `m3-to-glb.exe` 已随仓库放入 `bin/`；Blender 不随仓库分发。
 
 ## 快速开始
 
@@ -52,6 +53,8 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 
 - Blender 可执行文件（必填）。
 - ImageShaper、MakeSKN 路径（默认使用 `bin/` 内置文件）。
+- M3 转换器路径（默认使用 `bin/m3-to-glb/` 内置文件）。
+- SC2 贴图目录（可选；留空时从模型目录向上查找 `Textures` 文件夹）。
 - 数据目录（默认 `data/`）。
 - 输出目录（默认 `output/`）。
 
@@ -66,6 +69,15 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 5. 点击“渲染全部帧”。
 
 右侧“所属色”的色块或 `#RRGGBB` 输入框可自定义所属色，修改后会自动重建色盘 16–31；色盘页也可以手动编辑。自动取色会保留手工修改的 16–31 和 240–255。
+
+## SC2 M3
+
+直接把含 `.m3` 的目录填进源目录扫描即可。工作台会调用内置的 `m3-to-glb` 把 M3 转成 GLB，再交给 Blender 导入；GLB 里的每个动画都会在左侧显示为独立的一行，可单独勾选、预览和导出。
+
+- 这一步不需要先打开 3ds Max，也不需要处理那个合并的大时间轴；M3 的序列在转换阶段就已拆成独立动画。
+- M3 的 32 个（按模型而定）动画不会自动填动作类型，左侧动作类型默认为 `—`；需要导出序列 INI 时，在帧选择器里手动选即可。
+- 模型目录没有贴图时，用设置页的“SC2 贴图目录”指定 `Assets\Textures`；留空则自动从模型目录向上找最近的 `Textures`。
+- 当前 M3 的材质/贴图由 GLB 自带，不参与 W3X 那套所属色遮罩和受损贴图画布。
 
 ## 输出结构
 
@@ -97,7 +109,7 @@ w3xrenderer/
   config/                     默认配置、动作映射、基准场景
   blender/                    Blender 导入与渲染 worker
   w3xrenderer/                FastAPI 服务、渲染调度、序列 / SHP 导出
-  bin/                        内置 MakeSKN / ImageShaper
+  bin/                        内置 MakeSKN / ImageShaper / m3-to-glb
   MakeSKN/                    MakeSKN 源码
   docs/                       设计与界面参考
 ```
@@ -106,10 +118,12 @@ w3xrenderer/
 
 - 建筑工作动画组、建筑 INI 生成尚未接入；建筑目前只导出方向组主 SHP。
 - SHP 的 house/emissive 硬索引后处理尚未完成；当前索引由自定义调色盘的最近色映射决定。
+- M3 的动作类型需要手动指定；M3 尚未接入 W3X 的所属色遮罩、受损遮罩和自发光编辑。
+- M3 目前读取 `.m3`；companion `.m3a` 还没接入。
 - 批量队列和多工程调度尚未接入。
 - “在渲染图上画自发光区域并映射回贴图”后续再做。
 - 64/128 向序列 INI 是模板推广，需在实际游戏环境中验证。
 
 ## 内置第三方工具
 
-`bin/ImageShaper/` 和 `bin/MakeSKN.exe` 为随项目分发的第三方工具，相关权利归原作者；`MakeSKN/` 保留其源码。本项目不修改这些工具的内置许可。
+`bin/ImageShaper/` 和 `bin/MakeSKN.exe` 为随项目分发的第三方工具，相关权利归原作者；`MakeSKN/` 保留其源码。`bin/m3-to-glb/` 来自 [AestroFidelium/m3-to-glb](https://github.com/AestroFidelium/m3-to-glb) v0.2.0，采用 GPL-2.0-only，随目录附有其 `LICENSE` 和 `README.md`。本项目不修改这些工具的内置许可。

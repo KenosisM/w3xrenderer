@@ -1,6 +1,6 @@
-# W3X → RA2 渲染工作台（M1）
+# W3X / M3 → RA2 渲染工作台
 
-本地 Web 服务：扫描 RA3 / C&C3 / C&C4 的 W3X 模型，预览动画，绘制所属色与受损遮罩，取色，导出 PNG 帧序列、`.pal`，并通过内置 ImageShaper 生成 SHP 与配套 INI。
+本地 Web 服务：扫描 RA3 / C&C3 / C&C4 的 W3X 模型和 SC2 的 M3 模型，预览动画，绘制所属色与受损遮罩，取色，导出 PNG 帧序列、`.pal`，并通过内置 ImageShaper 生成 SHP 与配套 INI。
 
 ## 启动
 
@@ -12,14 +12,15 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 然后打开 <http://127.0.0.1:17650>。也可以直接双击 `start_workbench.bat`，浏览器会在服务启动后自动打开。
 
 - 环境：Python 3.13，FastAPI / uvicorn / Pillow / numpy（见 `requirements.txt`）。
-- 外部工具：Blender 5.3.0 需要用户指定；MakeSKN 与 ImageShaper 已随包内置在 `bin/` 下。这些路径都在“设置”页维护。
-- 首次启动会自动弹出设置窗口，要求填写 Blender 路径并确认内置 ImageShaper / MakeSKN 路径、数据目录和输出目录；保存后写入 `config/user.json`，以后可在“设置”页修改。清空该文件可重新触发初次设置。
+- 外部工具：Blender 5.3.0 需要用户指定；MakeSKN、ImageShaper 和 M3→GLB 转换器已随包内置在 `bin/` 下。这些路径都在“设置”页维护。
+- 首次启动会自动弹出设置窗口，要求填写 Blender 路径并确认内置 ImageShaper / MakeSKN / M3 转换器路径、数据目录和输出目录；保存后写入 `config/user.json`，以后可在“设置”页修改。清空该文件可重新触发初次设置。
+- SC2 贴图目录可选；留空时从模型目录向上查找 `Textures` 文件夹。设置了路径则优先使用该目录。
 - 数据目录默认是程序目录下的 `data`（工作副本、缓存、工程）；输出目录默认是程序目录下的 `output`，SHP、INI、PNG 和 manifest 都写到那里。两者可在设置页或初次设置里改。
 - 源目录只读：MakeSKN 只在不带目标网格的**工作副本**上运行，不改动原始 `.w3x`/贴图。
 
 ## 使用流程
 
-0. 首次启动先完成弹出的“首次启动设置”：填写 Blender 可执行文件，确认内置 ImageShaper / MakeSKN、数据目录和输出目录。
+0. 首次启动先完成弹出的“首次启动设置”：填写 Blender 可执行文件，确认内置 ImageShaper / MakeSKN / M3 转换器、数据目录、输出目录和可选的 SC2 贴图目录。
 1. 填源目录后选择 **SHP 类型**（坦克 / 步兵 / 建筑 / 飞行器）；切换类型会自动载入并套用该类型默认基准场景（坦克、步兵、建筑 → 建筑场景；飞行器 → 飞行器场景），无需再点“重新扫描”。基准场景仍可在载入后手动覆盖；主容器可手动切换。
 2. 左栏勾选动作，点击动作打开帧选择器：动作类型、源起止、输出总长度、动作朝向、方向数、是否覆盖画布平移；单向/单向带方向的 Sequence 行还会显示“Sequence 方向”，用于选择引用 8 个渲染方向中的哪一块。所有朝向都用箭头选择。
 3. 中间默认显示**快速模型预览**（半分辨率、1×、含影子），用于快速看模型、本体和朝向；点击“渲染当前帧”会按当前画布、超采样和完整影子渲染成品单帧，并直接弹出窗口显示，不要求先存盘。可切换方向（8 向显示方向箭头）、所属色、RA2 网格（所有资产类型）、预览背景（纯蓝 / 纯黑 / 纯洋红）、中心十字、1:1/适应窗口；“查看”可在合成/本体/影子之间切换。预览背景和中心十字只用于显示，不会烘焙进导出帧。
@@ -28,6 +29,13 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 5. “贴图绘制”里画所属色遮罩（灰度）和建筑受损层；左侧“材质通道”可以手动换每个通道的文件（漫反射 / 法线 / 高光 / 自发光 / 所属色源）。C&C3/WTF 有真实 RecolorTexture 时可一键预填所属色，RA3 手绘。贴图预览支持“适应 / 1:1 / ± / Ctrl+滚轮”缩放；放大后可在预览区内滚动。
 6. “色盘”里从待机动作取色，手动改色，导入/导出 `.pal`。
 7. “渲染全部帧”导出 PNG 帧序列、`palette.pal`、`manifest.json`，并用内置 ImageShaper 把每组帧打成 RLE-Zero SHP；坦克/飞行器/步兵的序列 INI 同时写成 `<base>.ini` 放在 SHP 边上。步兵 INI 输出完整的 `[<base>Sequence]` 序列段（`Ready`/`Guard`/`Walk`/`FireUp`…，值格式 `起始帧,转向帧,槽位帧数[,方向]`）；坦克/飞行器输出 `[<base>]` 的 art 字段（`Voxel`/`Cameo`/`Facings`/`WalkFrames`/`FiringFrames`/`Rotates`…）。这是两套不同格式，不混用。
+
+### SC2 M3
+
+- 源目录里有 `.m3`、没有 `.w3x` 时，扫描会走 M3 模式；也可在“主容器”里切换多个 `.m3`。
+- 工作台先调用 `bin/m3-to-glb/m3-to-glb.exe` 把 M3 转成 GLB，再交给 Blender 导入；M3 的每个动画都会成为左侧列表里独立的一行，不再是一整条时间轴。
+- 动作类型不自动识别，全部先显示为 `—`；需要序列 INI 时在帧选择器里手动选择。默认会勾选一个名称像 `Stand` / `Stand_full` 的动画作为待机预览/取色来源。
+- 材质贴图由 GLB 自带。设置页“SC2 贴图目录”用于指定 SC2 的 `Assets/Textures`；留空则自动从模型目录向上查找最近的 `Textures`。
 8. “设置”页的动作映射规则不再直接编辑 JSON：坦克（含飞行器）/ 步兵用左右输入框逐行填写“动画名 → 动作名”；支持添加、删除、上移、下移。飞行器沿用坦克的映射规则；规则从上到下匹配，先命中的生效；保存后重新扫描生效。建筑当前不参与动作映射。
 9. 设置页另有“自动忽略的序列”：每行一个匹配串，按动画文件名 / 动画 ID 做不区分大小写的正则或子串匹配。命中的动画文件排在动作列表底端并标记“自动忽略”，不删除、不自动勾选，仍可手动勾选渲染；保存后立即重排，无需重新扫描。
 
@@ -115,6 +123,8 @@ ImageShaper 生成的 SHP 默认带有受限 ACL（只有 SYSTEM、Administrator
 
 - SHP 打包、ImageShaper 调用和坦克/飞行器/步兵配套 INI 写入已接入；SHP 索引强制后处理和批量调度尚未接入。
 - 建筑工作动画组、建筑 INI 尚未接入；当前建筑只导出主文件（普通 6 帧 / 可进驻 8 帧 × 4 方向）。
+- M3 的动作类型不自动识别（全部为 `—`），需在帧选择器里手动指定；M3 尚未接入所属色遮罩、受损贴图和自发光编辑。
+- M3 目前读取 `.m3`；companion `.m3a` 尚未接入。转换器由 m3-to-glb 提供，第三方许可见 `bin/m3-to-glb/LICENSE`。
 - 工程当前保存在 `data/projects`，可在“打开工程”里重新载入；尚未实现可移植 `.w3xproj` 压缩包。
 - 动作级方向数不一致时，坦克/飞行器的 `Facings` 仍取项目值，步兵行按各自实际方向数生成；M2 打包前需要确定拆组规则。
 - 武器/prop 骨自动按最近手骨挂接、弓优先左手；如果某些模型的手持偏移或挂点与本项目规则不符，需要后续手动指定挂点。
@@ -128,11 +138,12 @@ ImageShaper 生成的 SHP 默认带有受限 ACL（只有 SYSTEM、Administrator
 - `w3xrenderer/server.py`：FastAPI 接口、任务调度。
 - `w3xrenderer/rendering.py`：Catmull-Rom 缩放、常驻 Blender Worker 管理、单帧/整组渲染。
 - `w3xrenderer/shp.py`：按组暂存帧、调用内置 ImageShaper 生成 RLE-Zero SHP，并校验 SHP 头/帧数。
+- `w3xrenderer/m3.py`：SC2 M3 扫描、贴图目录查找、M3→GLB 转换和 GLB 动画列表读取。
 - `w3xrenderer/projects.py`：工程创建/保存、动作/旋转/方向数/平移契约。
 - `w3xrenderer/core.py`：扫描、MakeSKN、容器、贴图查找、W3X 解析。
 - `w3xrenderer/textures.py`：遮罩合成、RecolorTexture 预填。
 - `w3xrenderer/sequence.py`：坦克/飞行器 art 段 / 步兵 RA2Scripts + INI Weaver 格式序列段生成。
 - `w3xrenderer/preview_cache.py`：按动作/方向的后台预览缓存与取消。
 - `w3xrenderer/scenes.py`：RA2Scripts 基准场景预设读取、默认映射与 Worker payload。
-- `blender/worker.py`：Blender 侧 W3X 场景、Skin rest 装配、动画、材质、影子 pass。
+- `blender/worker.py`：Blender 侧 W3X / M3 场景、Skin rest 装配、动画、材质、影子 pass。
 - `w3xrenderer/static/`：无外部依赖的前端页面。

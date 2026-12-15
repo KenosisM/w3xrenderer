@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 
+from . import m3 as m3src
 from . import palette as pal
 from .scenes import default_scene_for, scene_ids
 from .core import (
@@ -136,6 +137,126 @@ def _is_matched(anim: dict, primary: dict) -> bool:
     return bool(anim.get("hierarchy")) and anim.get("hierarchy") == primary.get("hierarchy")
 
 
+def _m3_idle_index(animations: list[dict]) -> int | None:
+    names = [str(a.get("name") or "").lower() for a in animations]
+    for exact in ("stand_full", "stand", "idle_full", "idle"):
+        if exact in names:
+            return names.index(exact)
+    for i, name in enumerate(names):
+        if name.startswith("stand") and not any(tok in name for tok in ("start", "work", "morph")):
+            return i
+    return None
+
+
+def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg: dict,
+                       pid: str, container_file: str | None, base_scene: str | None) -> dict:
+    files = m3src.find_m3_files(source_dir)
+    if not files:
+        raise RuntimeError("no .m3 file found in " + str(source_dir))
+    primary_file = None
+    if container_file:
+        wanted = Path(container_file).name.lower()
+        primary_file = next((f for f in files if f.name.lower() == wanted), None)
+        if primary_file is None:
+            raise RuntimeError("selected .m3 file was not found: " + container_file)
+    if primary_file is None:
+        same_name = next((f for f in files if f.stem.lower() == source_dir.name.lower()), None)
+        primary_file = same_name or files[0]
+    stem = primary_file.stem
+    work_dir = data_root() / "cache" / "work" / pid
+    m3_dir = work_dir / "m3"
+    m3_dir.mkdir(parents=True, exist_ok=True)
+    glb_rel = Path("m3") / (stem + ".glb")
+    glb_path = work_dir / glb_rel
+    texture_dir = m3src.texture_dir_for(source_dir)
+    m3src.convert_m3(primary_file, glb_path, texture_dir=texture_dir)
+    animations = m3src.read_glb_animations(glb_path)
+    containers = [
+        {"id": f.stem, "file": f.name, "hierarchy": f.stem}
+        for f in files
+    ]
+    idle_index = _m3_idle_index(animations)
+    clips = []
+    for i, anim in enumerate(animations):
+        frames = max(1, int(anim["frames"]))
+        is_idle = i == idle_index
+        clips.append({
+            "uid": "m3::%s::%s" % (stem, anim["name"]),
+            "file": primary_file.name,
+            "id": anim["name"],
+            "hierarchy": stem,
+            "frames": frames,
+            "fps": float(anim.get("fps", 30.0)),
+            "matched": True,
+            "enabled": is_idle,
+            "actionType": "",
+            "manualActionType": False,
+            "sourceStart": 0,
+            "sourceEnd": max(0, frames - 1),
+            "outputFrames": 1 if is_idle else frames,
+            "rotation": 0.0,
+            "directionCount": None,
+            "offsetOverride": False,
+            "offsetX": 0,
+            "offsetY": 0,
+            "m3Idle": is_idle,
+        })
+
+    house = cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
+    if base_scene not in scene_ids():
+        base_scene = default_scene_for(asset_type)
+    palette = pal.palette_empty()
+    pal.apply_house_ramp(palette, house)
+    directions = int(cfg.get("defaults", {}).get("directions", {}).get(asset_type, 32))
+    project = {
+        "schemaVersion": 1,
+        "id": pid,
+        "name": name or source_dir.name,
+        "sourceDir": str(source_dir),
+        "workDir": str(work_dir),
+        "assetType": asset_type,
+        "game": "sc2",
+        "sourceKind": "m3",
+        "m3File": primary_file.name,
+        "glbFile": glb_rel.as_posix(),
+        "primaryContainer": stem,
+        "primaryContainerFile": primary_file.name,
+        "containers": containers,
+        "animations": [
+            {"id": a["name"], "file": primary_file.name, "hierarchy": stem,
+             "frames": max(1, int(a["frames"])), "fps": float(a.get("fps", 30.0))}
+            for a in animations
+        ],
+        "clips": clips,
+        "textures": [],
+        "ignoredMeshes": [],
+        "masks": {},
+        "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
+                   "offsetX": 0, "offsetY": 0},
+        "houseColor": house,
+        "houseBlend": "multiply",
+        "baseScene": base_scene,
+        "fullShadow": asset_type == "air",
+        "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
+        "rotationMode": cfg.get("defaults", {}).get("rotationMode", "free"),
+        "materials": {"normalMap": True, "specMap": True, "emissive": True},
+        "directions": directions,
+        "supersample": int(cfg.get("render", {}).get("supersample", 2)),
+        "building": {"kind": "normal", "workAnimations": []},
+        "palette": {
+            "colors": palette,
+            "houseBase": house,
+            "extracted": False,
+        },
+        "output": {"baseName": stem, "includeShadows": True},
+        "warnings": [],
+        "createdAt": time.time(),
+        "updatedAt": time.time(),
+    }
+    save_project(project)
+    return project
+
+
 def create_project(source_dir: Path, asset_type: str, name: str | None = None,
                    container_file: str | None = None, container_id: str | None = None,
                    base_scene: str | None = None) -> dict:
@@ -146,6 +267,10 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
         raise ValueError("assetType must be vehicle/infantry/building/air")
     cfg = load_app_config()
     pid = project_id_for(source_dir)
+    m3_files = m3src.find_m3_files(source_dir)
+    has_w3x = any(p.is_file() and p.suffix.lower() == ".w3x" for p in source_dir.iterdir())
+    if m3_files and ((container_file and Path(container_file).suffix.lower() == ".m3") or not has_w3x):
+        return _create_m3_project(source_dir, asset_type, name, cfg, pid, container_file, base_scene)
     scan = scan_asset_dir(source_dir)
     primary = None
     if container_id or container_file:
@@ -224,6 +349,7 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
         "sourceDir": str(source_dir),
         "workDir": str(work_dir),
         "assetType": asset_type,
+        "sourceKind": "w3x",
         "game": guess_game(source_dir),
         "primaryContainer": primary["id"],
         "primaryContainerFile": primary["file"],
@@ -283,6 +409,10 @@ def idle_clip(project: dict) -> dict | None:
     clips = list(project.get("clips", []))
     if not clips:
         return None
+    if project.get("sourceKind") == "m3":
+        for clip in clips:
+            if clip.get("m3Idle"):
+                return clip
     def rank(c):
         a = (c.get("actionType") or "").lower()
         if a in ("stand", "idle", "idle1", "ready"):

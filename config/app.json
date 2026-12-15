@@ -4,6 +4,8 @@
   "blender": "",
   "makeskn_exe": "bin/MakeSKN.exe",
   "imageshaper_exe": "bin/ImageShaper/ImageShaper.exe",
+  "m3_to_glb_exe": "bin/m3-to-glb/m3-to-glb.exe",
+  "m3_texture_dir": "",
   "data_root": "data",
   "output_root": "output",
   "server": {
