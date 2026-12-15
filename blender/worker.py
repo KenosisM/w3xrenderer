@@ -303,6 +303,7 @@ class RenderWorker:
         self.m3_actions = {}
         self.m3_action_owner = None
         self.m3_action_owners = []
+        self.m3_house_nodes = []
         self.m3_root = None
 
     # -- scene setup -------------------------------------------------------
@@ -321,6 +322,7 @@ class RenderWorker:
         self.m3_actions = {}
         self.m3_action_owner = None
         self.m3_action_owners = []
+        self.m3_house_nodes = []
         self.m3_root = None
         self.loaded = False
 
@@ -517,6 +519,30 @@ class RenderWorker:
         self.scene.collection.objects.link(obj)
         mesh.materials.append(self._binary_shadow_material())
         return obj, mesh
+
+    def _make_floor_occluder(self, ground_z: float):
+        """Invisible floor that hides geometry below the game ground plane."""
+        span = max(1000.0, float(self.radius) * 200.0)
+        z = float(ground_z)
+        mesh = bpy.data.meshes.new("FloorOccluderMesh")
+        mesh.from_pydata(
+            [(-span, -span, z), (span, -span, z), (span, span, z), (-span, span, z)],
+            [],
+            [(0, 1, 2, 3)],
+        )
+        mesh.update(calc_edges=False)
+        obj = bpy.data.objects.new("FloorOccluder", mesh)
+        self.scene.collection.objects.link(obj)
+        mat = bpy.data.materials.new("FloorOccluderMat")
+        mat.use_nodes = True
+        mat.use_backface_culling = False
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        hold = nt.nodes.new("ShaderNodeHoldout")
+        nt.links.new(hold.outputs[0], out.inputs[0])
+        mesh.materials.append(mat)
+        return obj, mesh, mat
 
     def _setup_camera_lights(self):
         scene = self.scene
@@ -819,11 +845,15 @@ class RenderWorker:
             world = root.matrix_world.copy()
             root.parent = self.m3_root
             root.matrix_world = world
-        self.m3_root.location = Vector((-float(center[0]), -float(center[1]), -float(lo[2])))
+        # Preserve the M3 ground origin in Z; the floor occluder below hides
+        # parts that the animation pushes below ground.
+        self.m3_root.location = Vector((-float(center[0]), -float(center[1]), 0.0))
         self.center = Vector((0.0, 0.0, 0.0))
         self.radius = max(radius, 0.001)
         self.min_z = 0.0
         self.objects = [{"obj": obj, "mesh_id": obj.name} for obj in meshes]
+        self._prepare_m3_materials(meshes)
+        self._prepare_m3_house_materials(meshes)
 
         self._setup_world_and_lights(self.light_cfg, self.scene_preset)
         self._capture_light_rig()
@@ -837,11 +867,120 @@ class RenderWorker:
             "mesh_ids": [o.name for o in meshes],
             "bones": sum(len(a.data.bones) for a in armatures),
             "actions": sorted(self.m3_actions),
-            "bounds": {"min": [float(lo[0] - center[0]), float(lo[1] - center[1]), 0.0],
-                       "max": [float(hi[0] - center[0]), float(hi[1] - center[1]), float(hi[2] - lo[2])],
+            "bounds": {"min": [float(lo[0] - center[0]), float(lo[1] - center[1]), float(lo[2])],
+                       "max": [float(hi[0] - center[0]), float(hi[1] - center[1]), float(hi[2])],
                        "center": [0.0, 0.0, 0.0], "radius": self.radius},
             "elapsed_sec": time.time() - t0,
         }
+
+    def _prepare_m3_materials(self, meshes):
+        """Use SC2 emissive masks correctly in glTF materials.
+
+        SC2 M3 files often store the emissive mask in the emissive texture's
+        alpha channel while RGB is pure white.  glTF ignores texture alpha for
+        emission, so a white texture would wash out the whole model.  Multiply
+        the emissive RGB by its own alpha before feeding the Principled BSDF.
+        """
+        for obj in meshes:
+            for mat in obj.data.materials:
+                if mat is None or not mat.use_nodes:
+                    continue
+                nt = mat.node_tree
+                bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                if bsdf is None:
+                    continue
+                em = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+                if em is None or not em.is_linked:
+                    continue
+                link = em.links[0]
+                src = link.from_node
+                if src.type != "TEX_IMAGE" or src.image is None:
+                    continue
+                if src.get("m3_emissive_alpha_fixed"):
+                    continue
+                alpha = src.outputs.get("Alpha")
+                color = src.outputs.get("Color") or src.outputs[0]
+                if alpha is None:
+                    continue
+                mix = nt.nodes.new("ShaderNodeMixRGB")
+                mix.blend_type = "MULTIPLY"
+                mix.label = "SC2 emission mask"
+                mix.inputs[0].default_value = 1.0
+                nt.links.remove(link)
+                nt.links.new(color, mix.inputs[1])
+                nt.links.new(alpha, mix.inputs[2])
+                nt.links.new(mix.outputs[0], em)
+                src["m3_emissive_alpha_fixed"] = True
+
+    def _prepare_m3_house_materials(self, meshes):
+        """Wire the SC2 texture's built-in channel in as the team-color mask."""
+        seen = set()
+        for obj in meshes:
+            for mat in obj.data.materials:
+                if mat is None or not mat.use_nodes or mat.name in seen:
+                    continue
+                seen.add(mat.name)
+                nt = mat.node_tree
+                bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                if bsdf is None:
+                    continue
+                base = bsdf.inputs.get("Base Color")
+                if base is None or not base.is_linked:
+                    continue
+                link = base.links[0]
+                src = link.from_node
+                if src.type != "TEX_IMAGE" or src.image is None:
+                    continue
+                color_out = src.outputs.get("Color") or src.outputs[0]
+                if color_out is None:
+                    continue
+                sep = nt.nodes.new("ShaderNodeSeparateColor")
+                nt.links.new(color_out, sep.inputs[0])
+                mix = nt.nodes.new("ShaderNodeMixRGB")
+                mix.label = "SC2 team color"
+                mix.inputs[0].default_value = 0.0
+                nt.links.remove(link)
+                nt.links.new(color_out, mix.inputs[1])
+                nt.links.new(mix.outputs[0], base)
+                self.m3_house_nodes.append({
+                    "mat": mat, "nt": nt, "image": src, "sep": sep, "mix": mix,
+                })
+
+    def _apply_m3_house_color(self, payload: dict):
+        if not self.m3_house_nodes:
+            return
+        raw = str(payload.get("house_color") or "#7B2FD1").strip().lstrip("#")
+        if len(raw) == 3:
+            raw = "".join(c * 2 for c in raw)
+        try:
+            if len(raw) != 6:
+                raise ValueError
+            srgb = [int(raw[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        except ValueError:
+            srgb = [123 / 255.0, 47 / 255.0, 209 / 255.0]
+        def linear(v):
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        house = [linear(v) for v in srgb]
+        on = bool(payload.get("house_color_on", True))
+        channel = str(payload.get("m3_house_channel") or "A").strip().upper()
+        blend = "COLOR" if str(payload.get("house_blend") or "multiply").lower() == "color" else "MULTIPLY"
+        names = {"R": "Red", "G": "Green", "B": "Blue"}
+        for rec in self.m3_house_nodes:
+            mix = rec["mix"]
+            nt = rec["nt"]
+            for link in list(mix.inputs[0].links):
+                nt.links.remove(link)
+            if on and (channel == "A" or channel in names):
+                if channel == "A":
+                    mask = rec["image"].outputs.get("Alpha")
+                else:
+                    mask = rec["sep"].outputs.get(names[channel])
+                if mask is not None:
+                    nt.links.new(mask, mix.inputs[0])
+            else:
+                mix.inputs[0].default_value = 0.0
+            mix.inputs[2].default_value = (house[0], house[1], house[2], 1.0)
+            mix.blend_type = blend
 
     def _reset_m3_pose(self):
         for obj in self.m3_action_owners:
@@ -1619,6 +1758,7 @@ class RenderWorker:
 
         # material visibility + material creation
         if self.source_kind == "m3":
+            self._apply_m3_house_color(payload)
             if animation and animation.get("action"):
                 self._apply_m3_action(str(animation["action"]), int(animation.get("frame", 0)))
             else:
@@ -1650,6 +1790,9 @@ class RenderWorker:
         shadow_obj = None
         shadow_mesh = None
         shadow_saved = None
+        floor_obj = None
+        floor_mesh = None
+        floor_mat = None
         if kind == "shadow":
             ground_z = self.min_z
             bpy.context.view_layer.update()
@@ -1674,6 +1817,9 @@ class RenderWorker:
                 light.hide_render = not body_ok
                 if i < len(self.light_original_angles):
                     light.data.angle = self.light_original_angles[i]
+            # The game floor is an occluder for anything below z=0.  A holdout
+            # plane hides those fragments without contributing a visible floor.
+            floor_obj, floor_mesh, floor_mat = self._make_floor_occluder(0.0)
 
         scene.render.filepath = str(out)
         t0 = time.time()
@@ -1689,6 +1835,12 @@ class RenderWorker:
                     bpy.data.objects.remove(shadow_obj, do_unlink=True)
                 if shadow_mesh is not None:
                     bpy.data.meshes.remove(shadow_mesh)
+            if floor_obj is not None:
+                bpy.data.objects.remove(floor_obj, do_unlink=True)
+            if floor_mesh is not None:
+                bpy.data.meshes.remove(floor_mesh)
+            if floor_mat is not None:
+                bpy.data.materials.remove(floor_mat)
         result = {"output": str(out), "kind": kind,
                   "pixels": [scene.render.resolution_x, scene.render.resolution_y],
                   "elapsed_sec": time.time() - t0}

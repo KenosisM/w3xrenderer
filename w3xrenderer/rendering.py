@@ -307,6 +307,10 @@ def yaw_offset(project: dict, clip: dict | None = None) -> float:
         base = 0.0
     else:
         base = 90.0
+    # SC2 M3/glTF models face +X in Blender while the W3X reference faces
+    # +Y, so the M3 stream needs one extra 90° to make direction 1 = ↑.
+    if project.get("sourceKind") == "m3":
+        base += 90.0
     base += float(project.get("sceneRotation", 0.0))
     if clip is not None:
         base += float(clip.get("rotation", 0.0))
@@ -321,7 +325,8 @@ def _mat_flags(project: dict) -> dict:
 
 
 def _render_payload(project, clip, material_map, animation, direction_index, kind,
-                    output, source_frame=0, damage_layer=None, extra_canvas=None):
+                    output, source_frame=0, damage_layer=None, extra_canvas=None,
+                    house_color_on=True):
     cfg = load_app_config()
     pc = project.get("canvas") or {}
     offset_x = pc.get("offsetX", 0.0)
@@ -364,6 +369,10 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "direction": direction, "materials": _mat_flags(project),
         "material_textures": material_map,
         "animation": animation,
+        "house_color": project.get("houseColor", "#7B2FD1"),
+        "house_blend": project.get("houseBlend", "multiply"),
+        "house_color_on": bool(house_color_on),
+        "m3_house_channel": project.get("m3HouseChannel", "A"),
     }
 
 
@@ -377,7 +386,8 @@ def source_frame_at(project: dict, clip: dict, k: int) -> int:
 
 
 def render_single_raw(project, material_map, clip, direction_index, source_frame, kind, output,
-                      damage_layer=None, supersample=None, draft=False, extra_canvas=None):
+                      damage_layer=None, supersample=None, draft=False, extra_canvas=None,
+                      house_color_on=True):
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
@@ -388,7 +398,7 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     payload = _render_payload(project, clip, material_map, anim, direction_index, kind, output,
                               source_frame=source_frame, damage_layer=damage_layer,
-                              extra_canvas=extra_canvas)
+                              extra_canvas=extra_canvas, house_color_on=house_color_on)
     if kind == "shadow":
         # The binary shadow pass is rendered at the final mask resolution and
         # thresholded; no Catmull-Rom supersampling is needed for it.
@@ -401,7 +411,7 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
 
 def render_pair_raw(project, material_map, clip, direction_index, source_frame,
                     body_output, shadow_output, damage_layer=None, body_supersample=None,
-                    draft=False, extra_canvas=None):
+                    draft=False, extra_canvas=None, house_color_on=True):
     """Render body + binary shadow in one worker round-trip for preview caching."""
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
@@ -412,13 +422,15 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
         elif clip.get("file"):
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     body = _render_payload(
-        project, clip, material_map, anim, direction_index, "body", body_output,
-        source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
-    )
+            project, clip, material_map, anim, direction_index, "body", body_output,
+            source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
+            house_color_on=house_color_on,
+        )
     shadow = _render_payload(
-        project, clip, material_map, anim, direction_index, "shadow", shadow_output,
-        source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
-    )
+            project, clip, material_map, anim, direction_index, "shadow", shadow_output,
+            source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
+            house_color_on=house_color_on,
+        )
     if body_supersample is not None:
         body["supersample"] = int(body_supersample)
     shadow["supersample"] = 1
@@ -450,6 +462,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
     result = render_single_raw(
         project, material_map, clip, direction_index, source_frame, "body", out,
         damage_layer=damage_layer, supersample=1, draft=False, extra_canvas=extra,
+        house_color_on=house_on,
     )
     im = Image.open(out).convert("RGBA")
     return {
@@ -540,12 +553,12 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
         render_pair_raw(
             project, mat, clip, direction_index, source_frame, raw_body, raw_shadow,
             damage_layer, body_supersample=1 if quality == "draft" else None,
-            draft=quality == "draft",
+            draft=quality == "draft", house_color_on=house_on,
         )
     else:
         render_single_raw(project, mat, clip, direction_index, source_frame, "body", raw_body, damage_layer,
                           supersample=1 if quality == "draft" else None,
-                          draft=quality == "draft")
+                          draft=quality == "draft", house_color_on=house_on)
     canvas = project.get("canvas") or {}
     w = int(canvas.get("width", 512))
     h = int(canvas.get("height", 512))

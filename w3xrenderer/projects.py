@@ -219,6 +219,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "sourceKind": "m3",
         "m3File": primary_file.name,
         "glbFile": glb_rel.as_posix(),
+        "m3HouseChannel": "A",
         "primaryContainer": stem,
         "primaryContainerFile": primary_file.name,
         "containers": containers,
@@ -456,6 +457,9 @@ def normalize_project(project: dict) -> dict:
     project["ignoredMeshes"] = list(dict.fromkeys(str(x) for x in ignored if x))
     blend = str(project.get("houseBlend") or "multiply").lower()
     project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
+    if project.get("sourceKind") == "m3":
+        channel = str(project.get("m3HouseChannel") or "A").strip().upper()
+        project["m3HouseChannel"] = channel if channel in ("A", "R", "G", "B", "OFF") else "A"
     for clip in project.get("clips", []):
         max_end = max(0, int(clip.get("frames", 1)) - 1)
         clip["sourceStart"] = max(0, min(int(clip.get("sourceStart", 0)), max_end))

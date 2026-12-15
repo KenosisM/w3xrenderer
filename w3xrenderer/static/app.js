@@ -614,7 +614,13 @@ async function renderCurrentFrame() {
 
 function updatePreviewCaption() {
   const p = S.project;
-  if (!p) return;
+  if (!p) {
+    const row = $("#m3HouseChannelRow");
+    const note = $("#m3HouseNote");
+    if (row) row.style.display = "none";
+    if (note) note.style.display = "none";
+    return;
+  }
   const c = p.canvas || {};
   const ss = p.supersample || 2;
   const final = S.previewQuality === "final";
@@ -759,6 +765,12 @@ function syncRightPanel() {
   updateOffsetReadout();
   $("#houseColor").value = p.houseColor || "#7B2FD1";
   $("#houseColorHex").value = (p.houseColor || "#7B2FD1").toUpperCase();
+  const m3 = p.sourceKind === "m3";
+  const m3Row = $("#m3HouseChannelRow");
+  const m3Note = $("#m3HouseNote");
+  if (m3Row) m3Row.style.display = m3 ? "" : "none";
+  if (m3Note) m3Note.style.display = m3 ? "" : "none";
+  if (m3) $("#m3HouseChannel").value = p.m3HouseChannel || "A";
   $("#toggleNormal").checked = p.materials?.normalMap !== false;
   $("#toggleSpec").checked = p.materials?.specMap !== false;
   $("#toggleEmissive").checked = p.materials?.emissive !== false;
@@ -852,7 +864,8 @@ function scheduleProjectSync() {
 function buildPatch() {
   const p = S.project;
   return {
-    clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
+        clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
+        m3HouseChannel: p.m3HouseChannel || "A",
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],
@@ -1361,7 +1374,9 @@ function renderPaintTextureList() {
   const textures = S.texturesData?.textures || [];
   $("#paintTextureCount").textContent = `(${textures.length})`;
   if (!textures.length) {
-    $("#paintTextureList").innerHTML = `<div class="empty">没有可渲染贴图。<br>项目里没有 DiffuseTexture。</div>`;
+    $("#paintTextureList").innerHTML = S.project?.sourceKind === "m3"
+      ? `<div class="empty">SC2 M3 直接使用模型贴图自带的通道作为所属色遮罩，<br>不需要在这里涂抹；到“渲染”页选择“SC2 所属色通道”。</div>`
+      : `<div class="empty">没有可渲染贴图。<br>项目里没有 DiffuseTexture。</div>`;
     return;
   }
   $("#paintTextureList").innerHTML = textures.map(t => {
@@ -2808,6 +2823,11 @@ function bindEvents() {
     S.project.houseColor = v.toUpperCase();
     $("#houseColor").value = S.project.houseColor;
     e.target.value = S.project.houseColor;
+    scheduleProjectSync();
+  });
+  $("#m3HouseChannel").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.m3HouseChannel = e.target.value;
     scheduleProjectSync();
   });
   $("#btnEditPalette").addEventListener("click", () => setActiveTab("palette"));

@@ -105,7 +105,7 @@
         <span id="modelScaleVal" class="value">1.00×</span>
       </div>
       <div class="form-row">
-        <label title="所有动作共用的起始朝向；默认 ↑，与动作朝向叠加">整体朝向</label>
+        <label title="模型初始朝向的全局修正；把第一个方向调到 ↑ 即可。与动作朝向叠加">整体朝向</label>
         <select id="sceneDir" class="select"></select>
         <span class="small muted">所有动作</span>
       </div>
@@ -114,7 +114,7 @@
         <span class="small muted" id="offsetReadout">在预览画面上拖动</span>
         <button class="btn small" id="btnCenter">归零</button>
       </div>
-      <div class="panel-note">整体朝向叠加在所有动作上；动作朝向在帧选择器里单独设。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
+      <div class="panel-note">整体朝向用于修正模型初始朝向，叠加在所有动作上；把第一个方向调到 ↑ 即可。动作朝向在帧选择器里单独设。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
       <hr>
       <div class="panel-title">所属色</div>
       <div class="form-row">
@@ -122,7 +122,18 @@
         <input id="houseColorHex" class="hex" type="text" maxlength="7" spellcheck="false">
         <button class="btn small" id="btnEditPalette">编辑色盘…</button>
       </div>
+      <div class="form-row" id="m3HouseChannelRow" style="display:none">
+        <label title="选择 SC2 贴图的哪一个自带通道作为所属色遮罩">SC2 所属色通道</label>
+        <select id="m3HouseChannel" class="select">
+          <option value="A">Alpha</option>
+          <option value="R">R</option>
+          <option value="G">G</option>
+          <option value="B">B</option>
+          <option value="OFF">关闭</option>
+        </select>
+      </div>
       <div class="panel-note">点击色块或输入 #RRGGBB 可自定义所属色；修改后自动重建色盘 16–31。未涂所属色区域禁止使用 16–31。</div>
+      <div class="panel-note" id="m3HouseNote" style="display:none">SC2 贴图自带通道会直接用作所属色遮罩，不需要到“贴图绘制”里涂抹。</div>
       <hr>
       <div class="panel-title">材质</div>
       <label class="check block"><input type="checkbox" id="toggleNormal" checked> 凹凸 / NormalMap</label>
