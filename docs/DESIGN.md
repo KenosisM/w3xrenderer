@@ -105,7 +105,7 @@ FastAPI 本地服务（127.0.0.1）
 - Blender worker 对 GLB 走独立加载路径：使用 glTF 材质/骨架/Action，移除导入器生成的 NLA 轨道后按 clip 切 Action；影子 pass 使用 depsgraph 求值后的蒙皮几何，保证动画姿态正确。
 - GLB 的材质通道（baseColor / normal / emissive）随模型信息一起进入场景；SC2 的 emissive 纹理若用 alpha 存遮罩，渲染节点按 RGB × alpha 连接。
 - 本应被地板遮住的本体用 z=0 的 Holdout 平面裁剪；它不产生可见地板，只在 body/top 渲染中遮挡 z<0 的部分（影子 pass 仍按地面投影）。
-- M3 所属色使用 baseColor 贴图自带通道作为遮罩；项目字段 `m3HouseChannel` 默认 `A`，可选 `R/G/B/OFF`。在 Blender 材质里用 MixRGB（multiply/color）+ 该通道因子改色，不写单独的 house mask 文件。
+- M3 所属色使用 baseColor（`_diff`）贴图自带通道作为遮罩；项目字段 `m3HouseChannel` 默认 `A`，可选 `R/G/B/OFF`。Alpha 通道纯白表示不涂、非纯白按非白程度涂所属色（遮罩 `1 - Alpha`）；在 Blender 材质里用 MixRGB（multiply/color）+ 该通道因子改色，不写单独的 house mask 文件。
 - M3/glTF 的原生朝向与 W3X 参考相差 90°，`yaw_offset` 为 M3 额外加 90°，保证“整体朝向=↑”时第一个方向朝上；`sceneRotation` 仍是可叠加的手动朝向修正。
 
 ---

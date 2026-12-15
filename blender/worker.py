@@ -936,6 +936,10 @@ class RenderWorker:
                     continue
                 sep = nt.nodes.new("ShaderNodeSeparateColor")
                 nt.links.new(color_out, sep.inputs[0])
+                inv = nt.nodes.new("ShaderNodeMath")
+                inv.operation = "SUBTRACT"
+                inv.use_clamp = True
+                inv.inputs[0].default_value = 1.0
                 mix = nt.nodes.new("ShaderNodeMixRGB")
                 mix.label = "SC2 team color"
                 mix.inputs[0].default_value = 0.0
@@ -943,7 +947,7 @@ class RenderWorker:
                 nt.links.new(color_out, mix.inputs[1])
                 nt.links.new(mix.outputs[0], base)
                 self.m3_house_nodes.append({
-                    "mat": mat, "nt": nt, "image": src, "sep": sep, "mix": mix,
+                    "mat": mat, "nt": nt, "image": src, "sep": sep, "inv": inv, "mix": mix,
                 })
 
     def _apply_m3_house_color(self, payload: dict):
@@ -967,6 +971,7 @@ class RenderWorker:
         names = {"R": "Red", "G": "Green", "B": "Blue"}
         for rec in self.m3_house_nodes:
             mix = rec["mix"]
+            inv = rec["inv"]
             nt = rec["nt"]
             for link in list(mix.inputs[0].links):
                 nt.links.remove(link)
@@ -976,9 +981,11 @@ class RenderWorker:
                 else:
                     mask = rec["sep"].outputs.get(names[channel])
                 if mask is not None:
-                    nt.links.new(mask, mix.inputs[0])
-            else:
-                mix.inputs[0].default_value = 0.0
+                    for link in list(inv.inputs[1].links):
+                        nt.links.remove(link)
+                    nt.links.new(mask, inv.inputs[1])
+                    nt.links.new(inv.outputs[0], mix.inputs[0])
+            mix.inputs[0].default_value = 0.0
             mix.inputs[2].default_value = (house[0], house[1], house[2], 1.0)
             mix.blend_type = blend
 
