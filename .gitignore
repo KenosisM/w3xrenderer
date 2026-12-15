@@ -24,3 +24,7 @@ MakeSKN/obj/
 # browser/test profiles and logs
 *chrome-profile*/
 *.log
+
+# internal working notes
+AGENTS.md
+docs/grilling.md
