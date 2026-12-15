@@ -766,6 +766,12 @@ function syncRightPanel() {
   $("#houseColor").value = p.houseColor || "#7B2FD1";
   $("#houseColorHex").value = (p.houseColor || "#7B2FD1").toUpperCase();
   const m3 = p.sourceKind === "m3";
+  const addBlend = document.querySelector('#houseBlend option[value="add"]');
+  if (addBlend) {
+    addBlend.hidden = !m3;
+    addBlend.disabled = !m3;
+  }
+  if (!m3 && $("#houseBlend")?.value === "add") $("#houseBlend").value = "multiply";
   const m3Row = $("#m3HouseChannelRow");
   const m3Note = $("#m3HouseNote");
   if (m3Row) m3Row.style.display = m3 ? "" : "none";
@@ -2918,7 +2924,7 @@ function bindEvents() {
   $("#paintColor").addEventListener("input", e => setPaintColor(e.target.value));
   $("#houseBlend").addEventListener("change", e => {
     if (!S.project) return;
-    S.project.houseBlend = e.target.value === "color" ? "color" : "multiply";
+    S.project.houseBlend = ["color", "add"].includes(e.target.value) ? e.target.value : "multiply";
     drawPaintDisplay();
     scheduleProjectSync();
   });

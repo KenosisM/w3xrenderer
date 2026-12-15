@@ -235,7 +235,8 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
                    "offsetX": 0, "offsetY": 0},
         "houseColor": house,
-        "houseBlend": "multiply",
+        "houseBlend": "add",
+        "m3HouseBlendMigrated": True,
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -456,7 +457,14 @@ def normalize_project(project: dict) -> dict:
         ignored = []
     project["ignoredMeshes"] = list(dict.fromkeys(str(x) for x in ignored if x))
     blend = str(project.get("houseBlend") or "multiply").lower()
-    project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
+    if project.get("sourceKind") == "m3":
+        if not project.get("m3HouseBlendMigrated"):
+            if blend in ("", "multiply"):
+                blend = "add"
+            project["m3HouseBlendMigrated"] = True
+        project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
+    else:
+        project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
     if project.get("sourceKind") == "m3":
         channel = str(project.get("m3HouseChannel") or "A").strip().upper()
         project["m3HouseChannel"] = channel if channel in ("A", "R", "G", "B", "OFF") else "A"

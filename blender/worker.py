@@ -967,7 +967,13 @@ class RenderWorker:
         house = [linear(v) for v in srgb]
         on = bool(payload.get("house_color_on", True))
         channel = str(payload.get("m3_house_channel") or "A").strip().upper()
-        blend = "COLOR" if str(payload.get("house_blend") or "multiply").lower() == "color" else "MULTIPLY"
+        blend_raw = str(payload.get("house_blend") or "multiply").lower()
+        if blend_raw == "add":
+            blend = "ADD"
+        elif blend_raw == "color":
+            blend = "COLOR"
+        else:
+            blend = "MULTIPLY"
         names = {"R": "Red", "G": "Green", "B": "Blue"}
         for rec in self.m3_house_nodes:
             mix = rec["mix"]
