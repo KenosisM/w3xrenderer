@@ -308,6 +308,7 @@ class RenderWorker:
         self.light_base_rotations = []
         self.rig_orbit = 0.0
         self.source_kind = "w3x"
+        self.w3d_normal_pivots = False
         self.glb_file = None
         self.m3_actions = {}
         self.m3_action_owner = None
@@ -339,6 +340,7 @@ class RenderWorker:
         self.rot_root = None
         self.asset_type = ""
         self.source_kind = "w3x"
+        self.w3d_normal_pivots = False
         self.glb_file = None
         self.m3_actions = {}
         self.m3_action_owner = None
@@ -605,6 +607,7 @@ class RenderWorker:
         self.translation_absolute = bool(payload.get("translation_absolute", False))
         scene = self.scene
         self.source_kind = payload.get("source_kind") or "w3x"
+        self.w3d_normal_pivots = bool(payload.get("w3d_normal_pivots", False))
         self.asset_type = str(payload.get("asset_type") or "").lower()
         if self.source_kind == "m3":
             return self._load_glb(payload, t0)
@@ -696,6 +699,20 @@ class RenderWorker:
             else:
                 rest = vs
                 rest_normals = np.asarray(info["normals"], dtype=np.float32) if len(info["normals"]) == len(vs) else None
+                if (self.w3d_normal_pivots
+                        and 0 <= int(item.get("bone_index", 0)) < len(self.rest_world)):
+                    bone = int(item["bone_index"])
+                    mat = np.asarray(self.rest_world[bone], dtype=np.float32)
+                    rest = rest @ mat[:3, :3].T + mat[:3, 3]
+                    if rest_normals is not None:
+                        try:
+                            inv = np.linalg.inv(mat[:3, :3])
+                            rest_normals = rest_normals @ inv.T
+                            lengths = np.linalg.norm(rest_normals, axis=1, keepdims=True)
+                            lengths[lengths < 1e-8] = 1.0
+                            rest_normals = rest_normals / lengths
+                        except Exception:
+                            pass
             item["skinned"] = skinned
             item["rest_geometry"] = rest
             item["rest_normals"] = rest_normals

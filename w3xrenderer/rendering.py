@@ -320,7 +320,8 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 "|" + _hd2d_post_style(project) +
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)) +
-                "|" + json.dumps(glb_overrides, sort_keys=True))
+                "|" + json.dumps(glb_overrides, sort_keys=True) +
+                "|" + str(project.get("inputFormat", "")))
     with _WORKER_LOCK:
         if key in _WORKERS and _LOAD_KEYS.get(key) == load_key:
             w = _WORKERS[key]
@@ -373,6 +374,8 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
             payload["vxl_palette"] = _render_palette(project)
             payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
+        else:
+            payload["w3d_normal_pivots"] = project.get("inputFormat") == "w3d"
         w.call("load", payload, timeout=180)
         _WORKERS[key] = w
         _LOAD_KEYS[key] = load_key
