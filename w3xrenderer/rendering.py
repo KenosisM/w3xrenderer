@@ -276,6 +276,7 @@ def get_worker(project: dict) -> BlenderWorker:
             "source_kind": worker_source_kind,
             "container_id": project.get("primaryContainer", ""),
             "mesh_ids": mesh_ids,
+            "asset_type": str(project.get("assetType") or "").lower(),
             "elevation": 30.0,
             "lighting": (load_app_config().get("lighting") or {}),
             "scene_preset": worker_scene_payload(project.get("baseScene", "infantry")),
@@ -292,10 +293,6 @@ def get_worker(project: dict) -> BlenderWorker:
             payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
             payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
-            if str(project.get("assetType") or "").lower() == "air":
-                # VXL body lighting is its own scene; aircraft shadow ticks
-                # use the dedicated Aircraft scene's shadow light.
-                payload["shadow_scene_preset"] = worker_scene_payload("air")
         w.call("load", payload, timeout=180)
         _WORKERS[pid] = w
         _LOAD_KEYS[pid] = load_key

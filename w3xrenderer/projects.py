@@ -309,7 +309,9 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
     vxl_path = work_dir / vxl_rel
     vxlsrc.write_vxl(vxl_path, sections, palette=palette)
 
-    if "vxl" in scene_ids():
+    if asset_type == "air" and "air" in scene_ids():
+        base_scene = "air"
+    elif "vxl" in scene_ids():
         base_scene = "vxl"
     elif base_scene not in scene_ids():
         base_scene = default_scene_for(asset_type)
@@ -426,7 +428,9 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         palette = pal.read_pal(palette_path)
     pal.apply_house_ramp(palette, house, clear_reserved=False)
 
-    if "vxl" in scene_ids():
+    if asset_type == "air" and "air" in scene_ids():
+        base_scene = "air"
+    elif "vxl" in scene_ids():
         base_scene = "vxl"
     elif base_scene not in scene_ids():
         base_scene = default_scene_for(asset_type)
@@ -689,6 +693,10 @@ def idle_clip(project: dict) -> dict | None:
 def normalize_project(project: dict) -> dict:
     """Apply light normalization/invariants after edits."""
     asset = project.get("assetType")
+    if asset == "air" and "air" in scene_ids():
+        project["baseScene"] = "air"
+    elif project.get("sourceKind") in ("vxl", "vox") and "vxl" in scene_ids():
+        project["baseScene"] = "vxl"
     if project.get("baseScene") not in scene_ids():
         project["baseScene"] = default_scene_for(asset or "vehicle")
     # Full-shadow is part of the SHP type contract, not a per-project

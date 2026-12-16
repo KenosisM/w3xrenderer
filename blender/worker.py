@@ -319,6 +319,7 @@ class RenderWorker:
         self.vxl_material = None
         self.shadow_ray_override_base = None
         self.hd2d = False
+        self.asset_type = ""
 
     # -- scene setup -------------------------------------------------------
     def _clear_scene(self):
@@ -331,6 +332,7 @@ class RenderWorker:
         self.shadow_plane = None
         self.offset_root = None
         self.rot_root = None
+        self.asset_type = ""
         self.source_kind = "w3x"
         self.glb_file = None
         self.m3_actions = {}
@@ -596,6 +598,7 @@ class RenderWorker:
         self.translation_absolute = bool(payload.get("translation_absolute", False))
         scene = self.scene
         self.source_kind = payload.get("source_kind") or "w3x"
+        self.asset_type = str(payload.get("asset_type") or "").lower()
         if self.source_kind == "m3":
             return self._load_glb(payload, t0)
         if self.source_kind == "vxl":
@@ -1844,16 +1847,13 @@ class RenderWorker:
             # used to derive an equivalent orthographic framing width.
             fov = math.radians(float(cfg.get("fov", 100.389)))
             direction = Vector(cfg.get("direction", [0.0, 0.8660254, 0.5000016])).normalized()
-            margin = float(canvas.get("margin", 1.12))
-            tan_h = math.tan(fov * 0.5)
-            tan_v = tan_h * max(1, h) / max(1, w)
-            limiting_half = min(fov * 0.5, math.atan(tan_v))
-            dist = max(radius, 0.001) * margin / (model_scale * max(math.sin(limiting_half), 1e-4))
             # RA2's camera is orthographic (the game is an isometric
-            # orthographic projection).  The config's fov/distance are only
-            # used to derive a comparable framing width; using a perspective
-            # camera here makes a translated model change proportions.
-            ortho_scale = 2.0 * dist * math.tan(fov / 2.0)
+            # orthographic projection).  Keep the scene's fixed reference
+            # framing: 1.00x is the raw model scale, not an auto-fit to the
+            # model's bounding sphere.  The FOV/distance pair defines the
+            # original scene width at the target plane.
+            dist = max(1e-4, float(cfg.get("distance", 158.272)))
+            ortho_scale = 2.0 * dist * math.tan(fov / 2.0) / model_scale
             cam.data.type = "ORTHO"
             try:
                 cam.data.sensor_fit = "HORIZONTAL"
@@ -2041,7 +2041,9 @@ class RenderWorker:
                     light.data.angle = self.light_original_angles[i]
             # The game floor is an occluder for anything below z=0.  A holdout
             # plane hides those fragments without contributing a visible floor.
-            floor_obj, floor_mesh, floor_mat = self._make_floor_occluder(0.0)
+            # Aircraft keep their full geometry even when it dips below z=0.
+            if self.asset_type != "air":
+                floor_obj, floor_mesh, floor_mat = self._make_floor_occluder(0.0)
 
         scene.render.filepath = str(out)
         t0 = time.time()

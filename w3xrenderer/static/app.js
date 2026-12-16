@@ -16,9 +16,8 @@ const LAYER_DESCS = {
 };
 const PREVIEW_BACKGROUNDS = { blue: "#0000FF", black: "#000000", magenta: "#FF00FF" };
 // The scale slider is logarithmic on each side of 1.0×.  The midpoint is
-// exactly 1.0×; the left half covers shrinking, the right half covers
-// enlarging.  Models are usually too large at auto-fit, so shrinking gets
-// practical slider travel instead of a few pixels near the left edge.
+// exactly 1.0× = the raw model size; the left half covers shrinking and the
+// right half covers enlargement.  The camera is no longer auto-fitted.
 const MODEL_SCALE_MIN = 0.2;
 const MODEL_SCALE_MAX = 16;
 const MODEL_SCALE_SLIDER_MAX = 1000;
