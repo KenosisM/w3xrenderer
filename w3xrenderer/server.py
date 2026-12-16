@@ -698,12 +698,58 @@ def _custom_palette_parts(project: dict):
     return custom_house, custom_emissive
 
 
+def _palette_from_output_frames(project: dict, groups: list, out_root: Path):
+    """Rebuild the SHP palette from the actual exported normal frames.
+
+    The idle-only palette cannot cover colors that appear only in selected
+    animations/actions.  The output frames are the final delivery, so derive
+    the normal colors from them (sampled for very long exports), keep the
+    reserved house/emissive ranges and every non-fixed palette's manual house
+    override.
+    """
+    frames = []
+    for group in groups:
+        for frame in group.get("frames") or []:
+            if frame.get("kind") == "body" and frame.get("file"):
+                frames.append(out_root / frame["file"])
+    if not frames:
+        return None
+    if len(frames) > 128:
+        step = (len(frames) - 1) / 127.0
+        frames = [frames[int(round(i * step))] for i in range(128)]
+        frames = list(dict.fromkeys(frames))
+    images = []
+    for path in frames:
+        if path.is_file():
+            images.append(Image.open(path).convert("RGBA"))
+    if not images:
+        return None
+    colors = pal.extract_adaptive_colors(images, limit=len(pal.NORMAL_SLOTS))
+    if not colors:
+        return None
+    house = project.get("houseColor", "#7B2FD1")
+    current = (project.get("palette") or {}).get("colors") or []
+    if current:
+        colors = pal.filter_house_colors(colors, [current])
+    custom_house, custom_emissive = _custom_palette_parts(project)
+    palette = pal.palette_from_extraction(colors, house)
+    if custom_house is not None:
+        palette[16:32] = custom_house
+    if custom_emissive is not None:
+        palette[240:256] = custom_emissive
+    old = project.get("palette") or {}
+    project["palette"] = {
+        **old, "colors": palette, "houseBase": house, "extracted": True,
+    }
+    return palette
+
+
 @app.post("/api/projects/{pid}/palette/extract")
 def api_palette_extract(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     try:
         if p.get("palette", {}).get("fixed") or p.get("turretFile"):
-            raise ValueError("带炮塔单位使用固定导入色盘，不支持从渲染图取自定义色盘")
+            raise ValueError("带炮塔单位色盘锁定，不支持从渲染图取自定义色盘")
         asset = p.get("assetType")
         clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
         if asset != "building" and clip is None:
@@ -737,7 +783,7 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
                     int(p["canvas"]["width"]), int(p["canvas"]["height"]),
                 ))
                 raw_turret.unlink(missing_ok=True)
-        colors = pal.extract_common_colors(images, limit=len(pal.NORMAL_SLOTS))
+        colors = pal.extract_adaptive_colors(images, limit=len(pal.NORMAL_SLOTS))
         if not colors:
             raise ValueError("渲染图中没有可取色的像素")
         if p.get("sourceKind") in ("vxl", "vox"):
@@ -1211,6 +1257,8 @@ def _run_render_job(job: dict, project: dict):
             _render_turret_job(job, project, out_root, manifest, groups, None)
         if job["cancel"].is_set() or job["status"] == "cancelled":
             return
+        _palette_from_output_frames(project, groups, out_root)
+        save_project(project)
         palette_path = out_root / "palette.pal"
         pal.write_pal(palette_path, _load_palette_colors(project))
         shp_files = []
@@ -1258,14 +1306,6 @@ def _run_render_job(job: dict, project: dict):
 def api_render(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     preview_cache.cancel(pid)
-    if (not p.get("palette", {}).get("fixed")
-            and not p.get("palette", {}).get("extracted")
-            and not _palette_has_normal_colors(p)):
-        # A fresh project's palette has only the house ramp.  Reuse the
-        # existing "extract from idle 8 frames" implementation before export
-        # so ImageShaper receives a usable custom palette.
-        api_palette_extract(pid, {"clipUid": (idle_clip(p) or {}).get("uid", "")})
-        p = _load(pid)
     save_project(p)
     job = _new_job(pid, "render")
     th = threading.Thread(target=_run_render_job, args=(job, copy.deepcopy(p)), daemon=True)

@@ -2124,14 +2124,14 @@ async function renderPaletteTab() {
   updatePaletteSide();
   $("#paletteHouseNote").textContent = `所属色基准：${p.houseColor || p.palette?.houseBase || "—"}；16–31 为 16 级所属色（16 最亮 → 31 最暗）。`;
   $("#paletteExtractNote").textContent = fixedPalette
-    ? "带炮塔单位使用固定导入色盘：普通色保持 unit 色盘，16–31 固定为紫色所属色，不能取色或导入自定义色盘。"
+    ? "带炮塔单位：所属色 16–31 固定紫色；普通色在完整导出时按最终渲染帧重建，不能套用 unittem 普通色。"
     : (p.palette?.extracted
-      ? "当前色盘来自待机动作取色（可继续手动编辑）。"
-      : "当前色盘还是初始状态；建议先“从待机动作取色”。");
+      ? "当前色盘来自渲染帧取色（可继续手动编辑）；下次完整导出会用最终帧重新合成普通色。"
+      : "当前色盘还是初始状态；完整导出时会用最终渲染帧生成。");
   const renderNote = $("#paletteRenderNote");
   if (renderNote) {
     renderNote.textContent = fixedPalette
-      ? "此色盘就是导出 SHP 的固定导入色盘；所属色固定紫色，避免与 unit 普通色冲突。"
+      ? "导出时所属色 16–31 固定紫色，普通色从最终渲染帧筛选；不再直接使用 unittem 普通色。"
       : ((p.sourceKind === "vxl" || p.sourceKind === "vox")
         ? "此处色盘是 SHP 输出用自定义色盘；VXL 渲染使用设置里的 unit 色盘，不会把 unit 色盘直接写进 SHP。"
         : "");
@@ -2162,7 +2162,7 @@ function selectPaletteIndex(i) {
 }
 function applyPaletteSelectedColor() {
   if (!S.project) return;
-  if (S.project.palette?.fixed) { toast("固定导入色盘不能手动改色", true, 5000); return; }
+  if (S.project.palette?.fixed) { toast("带炮塔单位色盘锁定，不能手动改色", true, 5000); return; }
   const colors = S.project.palette.colors;
   const i = S.paletteSelected;
   colors[i] = hexToRgb($("#palSelectedColor").value);
@@ -2173,7 +2173,7 @@ function applyPaletteSelectedColor() {
 }
 async function extractPalette() {
   if (!S.project) return;
-  if (S.project.palette?.fixed) { toast("带炮塔单位使用固定导入色盘，不能自定义取色", true, 7000); return; }
+  if (S.project.palette?.fixed) { toast("带炮塔单位所属色固定，不能自定义取色", true, 7000); return; }
   setBusy(true, "从待机动作取色（共 8 个方向）…");
   try {
     const res = await api(`/api/projects/${S.project.id}/palette/extract`, "POST", {});
@@ -3364,7 +3364,7 @@ function bindEvents() {
   $("#palFileInput").addEventListener("change", async e => {
     const f = e.target.files && e.target.files[0];
     if (!f || !S.project) { e.target.value = ""; return; }
-    if (S.project.palette?.fixed) { toast("带炮塔单位使用固定导入色盘，不能导入自定义色盘", true, 7000); e.target.value = ""; return; }
+    if (S.project.palette?.fixed) { toast("带炮塔单位色盘锁定，不能导入自定义色盘", true, 7000); e.target.value = ""; return; }
     try {
       const dataUrl = await new Promise((resolve, reject) => {
         const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = () => reject(new Error("读取失败")); fr.readAsDataURL(f);

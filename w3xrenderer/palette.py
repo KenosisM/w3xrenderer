@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import colorsys
-from collections import Counter
 from pathlib import Path
+
+import numpy as np
+from PIL import Image
 
 # Reserved palette layout agreed in docs/DESIGN.md:
 #   0        transparent
@@ -99,19 +101,66 @@ def extract_common_colors(images, limit: int | None = None) -> list[list[int]]:
     """
     if limit is None:
         limit = len(NORMAL_SLOTS)
-    counter: Counter = Counter()
+    counts = np.zeros(1 << 18, dtype=np.int64)
     for im in images:
         if im is None:
             continue
-        rgba = im.convert("RGBA")
-        data = rgba.getdata()
-        for r, g, b, a in data:
-            if a <= 8:
-                continue
-            counter[_quant_key((r, g, b))] += 1
+        arr = np.asarray(im.convert("RGBA"), dtype=np.uint8)
+        opaque = arr[:, :, 3] > 8
+        if not opaque.any():
+            continue
+        rgb = arr[:, :, :3][opaque].astype(np.int32) >> 2
+        keys = (rgb[:, 0] << 12) | (rgb[:, 1] << 6) | rgb[:, 2]
+        counts += np.bincount(keys.ravel(), minlength=1 << 18)
+    order = np.argsort(-counts, kind="stable")[:limit]
     out = []
-    for (r6, g6, b6), _count in counter.most_common(limit):
+    for key in order:
+        if counts[key] == 0:
+            break
+        b6 = int(key & 63)
+        g6 = int((key >> 6) & 63)
+        r6 = int((key >> 12) & 63)
         out.append([clamp8(r6 * 255 / 63), clamp8(g6 * 255 / 63), clamp8(b6 * 255 / 63)])
+    return out
+
+
+def extract_adaptive_colors(images, limit: int | None = None,
+                            max_pixels: int = 1_500_000) -> list[list[int]]:
+    """Build a gamut-covering palette from rendered frames with median cut.
+
+    Frequency-only extraction keeps the most common grey shades and drops
+    smaller but visually important colour families.  Median cut spreads the
+    available slots across the actual rendered gamut instead.
+    """
+    if limit is None:
+        limit = len(NORMAL_SLOTS)
+    images = [im for im in images if im is not None]
+    if not images:
+        return []
+    total = sum(im.width * im.height for im in images)
+    step = max(1, int(np.ceil(np.sqrt(total / max(1, max_pixels)))))
+    chunks = []
+    for im in images:
+        arr = np.asarray(im.convert("RGBA"), dtype=np.uint8)
+        arr = arr[::step, ::step]
+        opaque = arr[:, :, 3] > 8
+        if opaque.any():
+            chunks.append(arr[:, :, :3][opaque])
+    if not chunks:
+        return []
+    pixels = np.concatenate(chunks, axis=0)
+    colors_n = min(255, len(NORMAL_SLOTS) + 32)
+    sample = Image.fromarray(pixels.reshape(-1, 1, 3), "RGB")
+    quant = sample.quantize(colors=colors_n, method=Image.Quantize.MEDIANCUT,
+                            dither=Image.Dither.NONE)
+    raw = quant.getpalette() or []
+    out = []
+    for i in range(0, min(len(raw), colors_n * 3), 3):
+        rgb = [clamp8(raw[i]), clamp8(raw[i + 1]), clamp8(raw[i + 2])]
+        if rgb not in out:
+            out.append(rgb)
+        if len(out) >= limit:
+            break
     return out
 
 

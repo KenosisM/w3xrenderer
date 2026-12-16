@@ -188,7 +188,9 @@ def create_shp(palette_path: Path, frame_paths: list[Path], output_path: Path,
     if missing:
         raise ShpError("missing frame for SHP: " + missing[0])
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix=".shp_", dir=str(output_path.parent)))
+    # Keep the temporary IN/OUT staging outside the output folder so it is
+    # never mistaken for an alternate source of frames.
+    stage = Path(tempfile.mkdtemp(prefix="shp_"))
     stage_in = stage / "in"
     stage_out = stage / "out"
     stage_in.mkdir()

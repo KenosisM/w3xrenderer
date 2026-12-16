@@ -827,10 +827,16 @@ def normalize_project(project: dict) -> dict:
         if project["m3HasTurret"] and project["m3AutoSplitTurret"]:
             house = pal.TURRET_HOUSE_COLOR
             project["houseColor"] = house
-            fixed = pal.fixed_turret_palette(_configured_unit_palette())
+            palette = project.get("palette") or {}
+            colors = palette.get("colors") or []
+            if len(colors) < 256:
+                colors = pal.fixed_turret_palette(_configured_unit_palette())
+            else:
+                colors = [[int(v) for v in c[:3]] for c in colors[:256]]
+                pal.apply_house_ramp(colors, house, clear_reserved=False)
             project["palette"] = {
-                "colors": fixed, "houseBase": house,
-                "extracted": False, "fixed": True,
+                **palette, "colors": colors, "houseBase": house,
+                "fixed": True,
             }
         elif isinstance(project.get("palette"), dict):
             project["palette"].pop("fixed", None)
@@ -897,10 +903,17 @@ def normalize_project(project: dict) -> dict:
                         or (project.get("palette") or {}).get("colors"))
                 fixed = pal.fixed_turret_palette(base)
                 project["vxlRenderPalette"] = [list(c) for c in fixed]
+                palette = project.get("palette") or {}
+                colors = palette.get("colors") or []
+                if len(colors) < 256:
+                    colors = [list(c) for c in fixed]
+                else:
+                    colors = [[int(v) for v in c[:3]] for c in colors[:256]]
+                    pal.apply_house_ramp(colors, house, clear_reserved=False)
                 project["palette"] = {
-                    "colors": [list(c) for c in fixed],
+                    **palette,
+                    "colors": colors,
                     "houseBase": house,
-                    "extracted": False,
                     "fixed": True,
                 }
             elif isinstance(project.get("palette"), dict):

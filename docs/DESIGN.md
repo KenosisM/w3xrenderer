@@ -100,21 +100,21 @@ FastAPI 本地服务（127.0.0.1）
 
 - 源目录含 `.m3` 且没有 `.w3x` 时进入 M3 工程；多个 M3 通过“主容器”切换。
 - `m3-to-glb` 先转换为 GLB：每个 M3 动画在 GLB 中已是独立 animation，Blender 导入后创建对应 Action；工作台按 30 fps 把每个 Action 的时长换算成源帧数，左侧列表逐个列出。
-- M3 炮塔：默认按 `Turret` 骨链及其子骨的顶点权重自动拆分；`m3AutoSplitTurret` 可在输出设置关闭。开启时炮塔固定 32 向并与车身合并进同一 SHP，关闭时按整体渲染。开启自动拆分的 M3 也受引擎限制，使用固定导入色盘（unit 普通色 + 紫色 16–31）。
+- M3 炮塔：默认按 `Turret` 骨链及其子骨的顶点权重自动拆分；`m3AutoSplitTurret` 可在输出设置关闭。开启时炮塔固定 32 向并与车身合并进同一 SHP，关闭时按整体渲染。开启自动拆分时 16–31 固定为紫色所属色，普通色仍从最终渲染帧合成。
 - M3 片段不自动映射动作类型（`actionType` 为空）；名称像 `Stand` 的片段只作为待机、取色和默认预览来源。
 - 纹理目录优先取设置里的 `m3_texture_dir`；为空时从模型目录向上查找最近的 `Textures`。
 - Blender worker 对 GLB 走独立加载路径：使用 glTF 材质/骨架/Action，移除导入器生成的 NLA 轨道后按 clip 切 Action；影子 pass 使用 depsgraph 求值后的蒙皮几何，保证动画姿态正确。
 - GLB 的材质通道（baseColor / normal / emissive）随模型信息一起进入场景；SC2 的 emissive 纹理若用 alpha 存遮罩，渲染节点按 RGB × alpha 连接。
 - 本应被地板遮住的本体用 z=0 的 Holdout 平面裁剪；它不产生可见地板，只在 body/top 渲染中遮挡 z<0 的部分（影子 pass 仍按地面投影）。飞行器（`assetType=air`）不使用该遮挡，低于 z=0 的实体部分仍完整显示。
-- M3 所属色使用 baseColor（`_diff`）贴图自带通道作为遮罩；项目字段 `m3HouseChannel` 默认 `A`，可选 `R/G/B/OFF`。Alpha 通道纯白表示不涂、非纯白按非白程度涂所属色（遮罩 `1 - Alpha`）；M3 默认混合为加色（`ADD`，对应 SC2 TeamColorDiffuseAdd），避免暗底把所属色乘暗；仍可切回 multiply/color。在 Blender 材质里用 MixRGB + 该通道因子改色，不写单独的 house mask 文件。
+- M3 所属色使用 baseColor（`_diff`）贴图自带通道作为遮罩；项目字段 `m3HouseChannel` 默认 `A`，可选 `R/G/B/OFF`。Alpha 通道纯白表示不涂、非纯白按非白程度涂所属色（遮罩 `1 - Alpha`）；M3 默认混合为加色（`ADD`，对应 SC2 TeamColorDiffuseAdd），避免暗底把所属色乘暗；仍可切回 multiply/color。在 Blender 材质里用 MixRGB + 该通道因子改色；导出时另渲染 house mask pass，把该通道的屏幕覆盖写入 `groups/.../masks/`。
 - M3/glTF 的原生朝向与 W3X 参考相差 90°，`yaw_offset` 为 M3 额外加 90°，保证“整体朝向=↑”时第一个方向朝上；`sceneRotation` 仍是可叠加的手动朝向修正。
 
 ### 2.4 RA2 VXL 输入
 
 - 源目录含 `.vxl`、且没有 `.w3x`/`.m3` 时进入 VXL 工程；多个 VXL 作为 `containers` 列在顶部主容器下拉里，可将 `containerFile` 传给 `/api/projects/scan` 选择具体文件。
 - `w3xrenderer/vxl.py` 按 CNCMaps 的 VXL/HVA 结构解析 header、section、body spans、tailer 和 HVA 矩阵；HVA 按 `frame * sections + section` 存储，矩阵为 3×4 行向量。
-- VXL 没有贴图。渲染颜色使用载入的 256 色 unit `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。一般 VXL 的 unit 色盘只用于绘制（`vxlRenderPalette`），SHP 使用从渲染帧合成、16–31 专属所属色的自定义色盘（`palette.colors`）；提取时用未套所属色的 `vxlBasePalette` 渲染待机帧，并剔除 unit 色盘中与所属色阶重叠的颜色。
-- 例外：**带炮塔单位不能使用自定义色盘**（引擎限制）。这类项目改用固定导入色盘：普通色保持 unit 色盘原值，索引 16–31 固定为紫色色系（`#7B2FD1`，`palette.fixed=True`）；不取色、不导入、不允许改所属色，导出 `palette.pal` 即为该固定色盘。已检查 unittem / unitsno 的普通槽与紫色 16–31 不存在同色碰撞。
+- VXL 没有贴图。渲染颜色使用载入的 256 色 unit `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。unit 色盘只用于绘制（`vxlRenderPalette`），SHP 色盘（`palette.colors`）在完整导出时从最终渲染帧合成，并保留 16–31 紫色所属色。
+- 带炮塔单位：索引 16–31 固定为紫色色系（`#7B2FD1`，`palette.fixed=True`），普通色不再直接使用 unittem 原值，而是在导出时从最终渲染帧合成；不取色、不导入、不允许改所属色。初始工程仍可用 unit 正常色，首次完整导出后由输出帧色盘替换，并在重新载入时保留。
 - 网格只生成外表面：相邻实体之间的面丢弃；在 2D slice 上按“同色 + 同 NormalIndex”做贪心矩形合并。保留 `NormalIndex` 是为了复现 VXLSE/3ds Max OBJ 流程中的逐体素光照法线；合并结果存入 Blender 自定义循环法线。
 - VXL 材质是一张 256×1 的色盘图（最近邻采样），每个四边形的 UV 指向其色盘索引；不生成贴图文件也不走 OBJ 中转。
 - 每个 VXL section 建一个 mesh 对象并挂在 `VXLRoot` 下；HVA 矩阵在渲染时写到 `matrix_basis`，顶点仍保留 section MinBounds；HVA 的位移按 `hva_multiplier * section.Scale` 缩放。
@@ -467,10 +467,10 @@ palette/current.pal          当前工作色盘（如已生成）
 
 ### 8.3 取色流程
 
-1. 关闭所属色显示（所属色区域按原贴图颜色渲染），只取待机动作的 8 个方向（建筑 4 向）。
+1. 手动“从待机动作取色”仍取待机动作的 8 个方向作预览；**完整导出不再用它生成 SHP 色盘**，而是在所有普通帧渲染完后，从该次最终渲染帧重新合成 `palette.pal`（长导出最多均匀抽样 128 帧）。
    - VXL/VOX 关闭所属色显示时使用未套所属色的 `vxlBasePalette` 渲染；取色后剔除 unit 色盘 16–31（以及当前所属色阶）中的颜色，再把 16–31 填成所属色专属色阶。VXL 的 `vxlRenderPalette` 只用于 3D 渲染，不进入 SHP 色盘。
-   - 带炮塔的 VXL 跳过上述取色：直接使用固定导入色盘（unit 普通色 + 紫色 16–31），`palette.fixed=True`；色盘工具中的取色、导入、改色和所属色编辑均禁用。
-2. 普通颜色：收集不透明像素，按出现频率保留常用色到 1–15、32–239（最多 223 个）；映射到 6-bit 色盘空间，重复色合并，不进行色系均匀化。
+   - 带炮塔单位：16–31 固定紫色（`palette.fixed=True`）；普通色仍从最终渲染帧生成并保留到重新载入，色盘工具中的取色、导入、改色和所属色编辑均禁用。
+2. 普通颜色：从最终普通帧取不透明像素，用 median cut 分配到 1–15、32–239（最多 223 个），覆盖实际色域，避免只保留出现频率最高的灰色而丢掉金色等色系；随后剔除与所属色阶冲突的颜色。
 3. 自发光颜色：单独从自发光 pass 收集，填入 240–255；没有发光源时保留不使用。
 4. 所属色 16–31：从 GUI 所属色生成 16 级明暗；16 为基色，31 最暗。GUI 所属色可任意自定义并在修改后自动重建 16–31；也可手动编辑或导入/导出 `.pal` 覆盖。自动取色会保留手工编辑的 16–31 和 240–255，不会重置所属色。
 5. 空槽：用已提取的常用色占位，避免 ImageShaper 最近色查找偏向保留区。
@@ -574,7 +574,7 @@ output/<baseName>_<timestamp>/
 - 预索引规则：alpha=0 → 索引 0；不透明像素从非透明槽取最近色。临时色盘把索引 0 换成色盘中未使用的哨兵色，暂存 PNG 的透明像素也使用该哨兵色；否则 ImageShaper 以左上角 RGB 作透明键，会把不透明纯黑影子转成索引 0 并写出 0 尺寸帧，SHP Builder 打不开。最终交付的 `palette.pal` 索引 0 仍是普通透明槽。
 - ImageShaper 的输出名由首个输入帧名推导；worker 把该组帧按 `frame_00000.png...` 暂存，调用后把生成的 `frame.shp` 改名为目标 SHP。输出后再校验 SHP 头、帧数、宽高，并拒绝任何 0 尺寸/无数据的空帧。
 - ImageShaper 写出的 SHP 带受限 ACL，普通用户 token 无法打开；发布前对最终 SHP 执行 `icacls <file> /reset`，恢复为继承输出目录的权限。
-- 导出前若项目色盘未提取（正常槽全黑），会自动调用现有“从待机 8 帧取色”逻辑，生成色盘后再调用 ImageShaper；用户自定义色盘则直接使用。带炮塔项目的固定导入色盘（`palette.fixed=True`）不会自动取色，直接写入 `palette.pal`。
+- 完整导出在全部普通帧渲染完后，从该次最终普通帧重算 `palette.pal`（median cut，最多抽样 128 帧），保留 16–31 所属色和手工自发光；不再在导出前用待机 8 帧取色。带炮塔项目的普通色同样来自最终帧，但 16–31 固定紫色且色盘编辑锁定（`palette.fixed=True`）。重算结果写回工程，重新载入时不会被重置回 unittem。
 - 坦克/飞行器/步兵输出单一 `<base>.shp`，同时写 `<base>.ini`；建筑 4 方向文件各自出 SHP（`<base>_main_1..4.shp`），建筑 INI 仍由用户手写。
 - 色盘始终外部交付 `palette.pal`；SHP 压缩固定为 RLE-Zero。8.4 的 house 硬索引已在 ImageShaper 前接入；ImageShaper 只做索引帧的 RLE 打包。
 
