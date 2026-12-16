@@ -135,6 +135,17 @@
       <div class="panel-note">点击色块或输入 #RRGGBB 可自定义所属色；修改后自动重建色盘 16–31。未涂所属色区域禁止使用 16–31。</div>
       <div class="panel-note" id="m3HouseNote" style="display:none">SC2 贴图自带通道会直接用作所属色遮罩：Alpha 通道纯白=不涂，其余部分按非白程度涂所属色；不需要到“贴图绘制”里涂抹。</div>
       <hr>
+      <div class="panel-title">HD-2D</div>
+      <label class="check block" id="hd2dRow" style="display:none"><input type="checkbox" id="toggleHd2d"> 启用 HD-2D 平滑渲染（VXL / VOX）</label>
+      <div class="form-row" id="hd2dWidthRow" style="display:none">
+        <label title="HD-2D 描边宽度；按最终 SHP 像素计算">描边宽度</label>
+        <select id="hd2dOutlineWidth" class="select">
+          <option value="1">1 px</option>
+          <option value="2">2 px</option>
+        </select>
+      </div>
+      <div class="panel-note" id="hd2dNote" style="display:none">重建平滑几何、近似色归一、外轮廓描边和 4× 抗锯齿；影子同步使用平滑几何。关闭后完全回到经典渲染。</div>
+      <hr>
       <div class="panel-title">材质</div>
       <label class="check block"><input type="checkbox" id="toggleNormal" checked> 凹凸 / NormalMap</label>
       <label class="check block"><input type="checkbox" id="toggleSpec" checked> 高光 / SpecMap</label>

@@ -331,7 +331,8 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     p = _load(pid)
     allowed = {"canvas", "houseColor", "materials", "clips", "directions", "supersample",
                "building", "palette", "output", "warnings", "name", "sceneRotation", "rotationMode",
-               "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel"}
+                   "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel",
+                   "hd2d", "hd2dOutlineWidth"}
     patch = {k: v for k, v in payload.items() if k in allowed}
     before_house = p.get("houseColor")
     p = deep_merge(p, patch)
@@ -676,7 +677,7 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
             raw = cache / ("idle_%03d.png" % di)
             frame = int(clip.get("sourceStart", 0)) if clip else 0
             rendering.render_single_raw(p, mat, clip, di, frame, "body", raw, None,
-                                        house_color_on=False)
+                                        house_color_on=False, apply_outline=False)
             images.append(rendering.catmull_rom_resize(Image.open(raw), int(p["canvas"]["width"]), int(p["canvas"]["height"])))
             raw.unlink(missing_ok=True)
         colors = pal.extract_common_colors(images, limit=len(pal.NORMAL_SLOTS))

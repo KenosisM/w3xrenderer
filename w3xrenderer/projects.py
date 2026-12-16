@@ -361,6 +361,8 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
                    "offsetX": 0, "offsetY": 0},
         "houseColor": house,
         "houseBlend": "add",
+        "hd2d": False,
+        "hd2dOutlineWidth": 1,
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -476,6 +478,8 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
                    "offsetX": 0, "offsetY": 0},
         "houseColor": house,
         "houseBlend": "add",
+        "hd2d": False,
+        "hd2dOutlineWidth": 1,
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -712,6 +716,9 @@ def normalize_project(project: dict) -> dict:
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
     elif project.get("sourceKind") in ("vxl", "vox"):
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
+        project["hd2d"] = bool(project.get("hd2d", False))
+        width = int(project.get("hd2dOutlineWidth", 1) or 1)
+        project["hd2dOutlineWidth"] = max(1, min(2, width))
     else:
         project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
     if project.get("sourceKind") == "m3":

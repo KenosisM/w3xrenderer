@@ -318,6 +318,7 @@ class RenderWorker:
         self.vxl_palette_image = None
         self.vxl_material = None
         self.shadow_ray_override_base = None
+        self.hd2d = False
 
     # -- scene setup -------------------------------------------------------
     def _clear_scene(self):
@@ -342,6 +343,7 @@ class RenderWorker:
         self.vxl_palette_image = None
         self.vxl_material = None
         self.shadow_ray_override_base = None
+        self.hd2d = False
         self.loaded = False
 
     def _setup_world_and_lights(self, lighting: dict, scene_preset=None):
@@ -948,8 +950,10 @@ class RenderWorker:
 
     def _load_vxl(self, payload: dict, t0: float):
         from w3xrenderer import vxl as vxlsrc
+        from w3xrenderer import hd2d as hd2dsrc
 
         self.source_kind = "vxl"
+        self.hd2d = bool(payload.get("hd2d"))
         vxl_path = Path(payload["vxl_file"])
         if not vxl_path.is_file():
             raise RuntimeError("VXL file not found: " + str(vxl_path))
@@ -962,13 +966,26 @@ class RenderWorker:
                 hva_data = vxlsrc.read_hva(hp)
         self.scene.render.fps = 30
         material = self._make_vxl_material()
-        self._set_vxl_palette(payload.get("vxl_palette") or [])
+        palette = payload.get("vxl_palette") or []
+        self._set_vxl_palette(palette)
+        color_map = None
+        if self.hd2d:
+            color_map = hd2dsrc.build_color_map(vxl_data.get("sections", []), palette)
         scene = self.scene
         self.vxl_root = bpy.data.objects.new("VXLRoot", None)
         scene.collection.objects.link(self.vxl_root)
         point_sets = []
         for section in vxl_data.get("sections", []):
-            mesh_data = vxlsrc.build_section_mesh(section)
+            build_section = section
+            if color_map is not None:
+                build_section = dict(section)
+                build_section["voxels"] = hd2dsrc.apply_color_map(
+                    np.asarray(section["voxels"], dtype=np.uint8), color_map
+                )
+            if self.hd2d:
+                mesh_data = hd2dsrc.build_section_hd2d(build_section)
+            else:
+                mesh_data = vxlsrc.build_section_mesh(section)
             if not mesh_data["quads"]:
                 continue
             mesh = bpy.data.meshes.new("VXL_%d" % section["index"])
@@ -982,8 +999,12 @@ class RenderWorker:
             mesh.materials.append(material)
             mesh.shade_smooth()
             loop_normals = []
-            for normal in mesh_data["normals"]:
-                loop_normals.extend([tuple(normal)] * 4)
+            if mesh_data.get("loop_normals"):
+                for normals in mesh_data["loop_normals"]:
+                    loop_normals.extend([tuple(n) for n in normals])
+            else:
+                for normal in mesh_data["normals"]:
+                    loop_normals.extend([tuple(normal)] * 4)
             try:
                 mesh.normals_split_custom_set(loop_normals)
             except Exception:

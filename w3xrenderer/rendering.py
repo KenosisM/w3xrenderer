@@ -17,6 +17,7 @@ from PIL import Image
 
 from . import palette as pal
 from .core import ROOT, data_root, load_app_config, resolve_config_path
+from .outline import apply_outline as apply_hd2d_outline
 from .scenes import worker_scene_payload
 from .textures import (
     build_material_map, channel_path, composite_texture, damage_layer_for_state,
@@ -24,6 +25,10 @@ from .textures import (
 )
 
 MARK = "@@W3X@@"
+
+
+def _hd2d_enabled(project) -> bool:
+    return bool(project.get("hd2d") and project.get("sourceKind") in ("vxl", "vox"))
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +236,7 @@ def get_worker(project: dict) -> BlenderWorker:
     load_key = (project.get("sourceKind", "w3x") + "|" + project.get("primaryContainer", "") +
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
+                "|" + ("hd2d" if project.get("hd2d") else "classic") +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
     with _WORKER_LOCK:
         if pid in _WORKERS and _LOAD_KEYS.get(pid) == load_key:
@@ -269,6 +275,7 @@ def get_worker(project: dict) -> BlenderWorker:
             if project.get("hvaFile"):
                 payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
             payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
+            payload["hd2d"] = bool(project.get("hd2d"))
             if str(project.get("assetType") or "").lower() == "air":
                 # VXL body lighting is its own scene; aircraft shadow ticks
                 # use the dedicated Aircraft scene's shadow light.
@@ -358,6 +365,8 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
     }
     margin = float(cfg.get("render", {}).get("margin", 1.12))
     ss = int(project.get("supersample", cfg.get("render", {}).get("supersample", 2)))
+    if _hd2d_enabled(project) and kind == "body":
+        ss = max(4, ss)
     if extra_canvas:
         canvas.update(extra_canvas)
     direction_count = effective_direction_count(project, clip)
@@ -402,7 +411,7 @@ def source_frame_at(project: dict, clip: dict, k: int) -> int:
 
 def render_single_raw(project, material_map, clip, direction_index, source_frame, kind, output,
                       damage_layer=None, supersample=None, draft=False, extra_canvas=None,
-                      house_color_on=True):
+                      house_color_on=True, apply_outline=True):
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
@@ -423,12 +432,19 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
     elif supersample is not None:
         payload["supersample"] = int(supersample)
     payload["draft"] = bool(draft)
-    return worker.call("render", payload, timeout=600)
+    result = worker.call("render", payload, timeout=600)
+    if _hd2d_enabled(project) and kind == "body" and apply_outline:
+        apply_hd2d_outline(
+            output, project.get("palette", {}).get("colors") or [],
+            int(project.get("hd2dOutlineWidth", 1) or 1),
+            int((project.get("canvas") or {}).get("width", 512)),
+        )
+    return result
 
 
 def render_pair_raw(project, material_map, clip, direction_index, source_frame,
                     body_output, shadow_output, damage_layer=None, body_supersample=None,
-                    draft=False, extra_canvas=None, house_color_on=True):
+                    draft=False, extra_canvas=None, house_color_on=True, apply_outline=True):
     """Render body + binary shadow in one worker round-trip for preview caching."""
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
@@ -455,7 +471,14 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     shadow["supersample"] = 1
     body["draft"] = bool(draft)
     shadow["draft"] = bool(draft)
-    return worker.call("render_pair", {"body": body, "shadow": shadow}, timeout=600)
+    result = worker.call("render_pair", {"body": body, "shadow": shadow}, timeout=600)
+    if _hd2d_enabled(project) and apply_outline:
+        apply_hd2d_outline(
+            body_output, project.get("palette", {}).get("colors") or [],
+            int(project.get("hd2dOutlineWidth", 1) or 1),
+            int((project.get("canvas") or {}).get("width", 512)),
+        )
+    return result
 
 
 def render_top_view(project: dict, clip: dict | None, direction_index: int,
@@ -576,8 +599,8 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
         )
     else:
         render_single_raw(project, mat, clip, direction_index, source_frame, "body", raw_body, damage_layer,
-                          supersample=1 if quality == "draft" else None,
-                          draft=quality == "draft", house_color_on=house_on)
+                              supersample=((4 if _hd2d_enabled(project) else 1) if quality == "draft" else None),
+                              draft=quality == "draft", house_color_on=house_on)
     canvas = project.get("canvas") or {}
     w = int(canvas.get("width", 512))
     h = int(canvas.get("height", 512))

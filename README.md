@@ -107,6 +107,17 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 - 当前 VOX 没有 HVA 动画，是单帧静态模型；VOX 本身不带法线，导入时移植 Weaver / VXLSE 的 Tangent Plane AutoNormals（`autonormals.js`），逐表面体素计算平滑法线并写入 VXL 法线索引。
 - 过程预览只画本体，成品导出带影子；`assetType=air` 时沿用 VXL 本体 + Aircraft 影子灯规则。
 
+## HD-2D 渲染模式
+
+VXL / VOX 工程可在渲染页开启可选的 HD-2D 模式，默认关闭；经典输出流程不变。
+
+- 关闭时保持原来的减面体素外壳；开启后从体素占用重建平滑几何（Dual Contouring 风格 QEF），局部厚度 ≤2 体素的炮管、天线等细件保留原体素形状。
+- 平滑区域重算光滑法线；细件保留 VXL / VOX 的自动法线；光照仍沿用现有 VXL 场景。
+- 对 HD-2D 网格做近似色归一：按 RGB 距离把近似色合并到用量最大的代表色，减少调色盘色块造成的马赛克感；所属色 16–31 不参与合并，工程调色盘不被改写。
+- 本体按 4× 超采样 + Catmull-Rom 降采样；影子仍为二值硬影子，并使用平滑后的几何。
+- 黑色描边只画外轮廓，向轮廓内侧画以保持屏幕占位；内部 section/色块边界不描边；宽度可选 1–2px，默认 1px，颜色映射到现有色盘最近色。
+- 继续输出同样的 PNG 帧、SHP、INI 和画布尺寸。
+
 ## 输出结构
 
 ```text

@@ -619,6 +619,9 @@ function updatePreviewCaption() {
     const note = $("#m3HouseNote");
     if (row) row.style.display = "none";
     if (note) note.style.display = "none";
+    ["#hd2dRow", "#hd2dWidthRow", "#hd2dNote"].forEach(id => {
+      const el = $(id); if (el) el.style.display = "none";
+    });
     return;
   }
   const c = p.canvas || {};
@@ -752,6 +755,7 @@ function syncRightPanel() {
    "#btnCenter",
    "#houseColor", "#houseColorHex", "#btnEditPalette", "#toggleNormal", "#toggleSpec",
    "#toggleEmissive", "#btnOpenChannels", "#directionsSelect", "#baseName", "#outputShadow", "#btnRenderAll",
+   "#toggleHd2d", "#hd2dOutlineWidth",
    "#btnExportPreview", "#btnRenderFrame", "#previewView"].forEach(id => setDisabled(id, disable));
   if (!p) return;
   const c = p.canvas || {};
@@ -778,6 +782,14 @@ function syncRightPanel() {
   if (m3Row) m3Row.style.display = m3 ? "" : "none";
   if (m3Note) m3Note.style.display = m3 ? "" : "none";
   if (m3) $("#m3HouseChannel").value = p.m3HouseChannel || "A";
+  const hd2dSupported = p.sourceKind === "vxl" || p.sourceKind === "vox";
+  ["#hd2dRow", "#hd2dWidthRow", "#hd2dNote"].forEach(id => {
+    const el = $(id); if (el) el.style.display = hd2dSupported ? "" : "none";
+  });
+  if (hd2dSupported) {
+    $("#toggleHd2d").checked = p.hd2d === true;
+    $("#hd2dOutlineWidth").value = String(p.hd2dOutlineWidth || 1);
+  }
   $("#toggleNormal").checked = p.materials?.normalMap !== false;
   $("#toggleSpec").checked = p.materials?.specMap !== false;
   $("#toggleEmissive").checked = p.materials?.emissive !== false;
@@ -873,6 +885,7 @@ function buildPatch() {
   return {
         clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
         m3HouseChannel: p.m3HouseChannel || "A",
+        hd2d: p.hd2d === true, hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],
@@ -2841,6 +2854,16 @@ function bindEvents() {
   $("#m3HouseChannel").addEventListener("change", e => {
     if (!S.project) return;
     S.project.m3HouseChannel = e.target.value;
+    scheduleProjectSync();
+  });
+  $("#toggleHd2d").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.hd2d = e.target.checked;
+    scheduleProjectSync();
+  });
+  $("#hd2dOutlineWidth").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.hd2dOutlineWidth = Number(e.target.value) === 2 ? 2 : 1;
     scheduleProjectSync();
   });
   $("#btnEditPalette").addEventListener("click", () => setActiveTab("palette"));
