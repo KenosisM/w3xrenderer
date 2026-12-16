@@ -789,7 +789,7 @@ function syncRightPanel() {
   if (hd2dSupported) {
     $("#toggleHd2d").checked = p.hd2d === true;
     $("#hd2dOutlineWidth").value = String(p.hd2dOutlineWidth || 1);
-    const threshold = p.hd2dColorThreshold ?? 64;
+    const threshold = p.hd2dColorThreshold ?? 128;
     $("#hd2dColorThreshold").value = String(threshold);
     $("#hd2dColorThresholdValue").textContent = String(threshold);
   }
@@ -889,7 +889,7 @@ function buildPatch() {
         clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
         m3HouseChannel: p.m3HouseChannel || "A",
         hd2d: p.hd2d === true, hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
-        hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 64) || 0,
+        hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],

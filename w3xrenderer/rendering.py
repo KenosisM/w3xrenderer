@@ -237,7 +237,7 @@ def get_worker(project: dict) -> BlenderWorker:
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
                 "|" + ("hd2d" if project.get("hd2d") else "classic") +
-                "|" + str(project.get("hd2dColorThreshold", 64)) +
+                "|" + str(project.get("hd2dColorThreshold", 128)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
     with _WORKER_LOCK:
         if pid in _WORKERS and _LOAD_KEYS.get(pid) == load_key:
@@ -277,7 +277,7 @@ def get_worker(project: dict) -> BlenderWorker:
                 payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
             payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
             payload["hd2d"] = bool(project.get("hd2d"))
-            payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 64) or 0)
+            payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
             if str(project.get("assetType") or "").lower() == "air":
                 # VXL body lighting is its own scene; aircraft shadow ticks
                 # use the dedicated Aircraft scene's shadow light.
@@ -332,9 +332,14 @@ def yaw_offset(project: dict, clip: dict | None = None) -> float:
         base = 90.0
     # SC2 M3/glTF models face +X in Blender while the W3X reference faces
     # +Y, so the M3 stream needs one extra 90° to make direction 1 = ↑.
-    if project.get("sourceKind") == "m3":
-        base += 90.0
-    base += float(project.get("sceneRotation", 0.0))
+        if project.get("sourceKind") == "m3":
+            base += 90.0
+        # VXL/VOX files are authored with their default direction pointing
+        # down (↓).  Rotate them at load so the default direction is up (↑),
+        # matching the workbench's direction 0 convention.
+        if project.get("sourceKind") in ("vxl", "vox"):
+            base += 180.0
+        base += float(project.get("sceneRotation", 0.0))
     if clip is not None:
         base += float(clip.get("rotation", 0.0))
     return base
