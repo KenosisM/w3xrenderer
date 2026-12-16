@@ -136,7 +136,7 @@ def build_section_hd2d(section: dict) -> dict:
                     face(((x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0)), color)
 
     pos = np.asarray(positions, dtype=np.float64)
-    pos = _smooth_vertices(pos, links, iterations=3)
+    pos = _smooth_vertices(pos, links, iterations=1, strength=0.35)
 
     normals = np.zeros_like(pos)
     for a, b, c, _d in quads:
