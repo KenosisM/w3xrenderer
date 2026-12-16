@@ -2084,6 +2084,12 @@ async function renderPaletteTab() {
   $("#paletteExtractNote").textContent = p.palette?.extracted
     ? "当前色盘来自待机动作取色（可继续手动编辑）。"
     : "当前色盘还是初始状态；建议先“从待机动作取色”。";
+  const renderNote = $("#paletteRenderNote");
+  if (renderNote) {
+    renderNote.textContent = (p.sourceKind === "vxl" || p.sourceKind === "vox")
+      ? "此处色盘是 SHP 输出用自定义色盘；VXL 渲染使用设置里的 unit 色盘，不会把 unit 色盘直接写进 SHP。"
+      : "";
+  }
 }
 
 function paletteRangeName(i) {

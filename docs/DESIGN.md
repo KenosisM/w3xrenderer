@@ -112,7 +112,7 @@ FastAPI 本地服务（127.0.0.1）
 
 - 源目录含 `.vxl`、且没有 `.w3x`/`.m3` 时进入 VXL 工程；多个 VXL 作为 `containers` 列在顶部主容器下拉里，可将 `containerFile` 传给 `/api/projects/scan` 选择具体文件。
 - `w3xrenderer/vxl.py` 按 CNCMaps 的 VXL/HVA 结构解析 header、section、body spans、tailer 和 HVA 矩阵；HVA 按 `frame * sections + section` 存储，矩阵为 3×4 行向量。
-- VXL 没有贴图。颜色使用 256 色 `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。
+- VXL 没有贴图。渲染颜色使用载入的 256 色 unit `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。这份 unit 色盘只用于绘制 VXL（`vxlRenderPalette`），不直接作为 SHP 色盘；SHP 使用从渲染帧合成、16–31 专属所属色的自定义色盘（`palette.colors`）。提取时用未套所属色的 `vxlBasePalette` 渲染待机帧，并剔除 unit 色盘中与所属色阶重叠的颜色。
 - 网格只生成外表面：相邻实体之间的面丢弃；在 2D slice 上按“同色 + 同 NormalIndex”做贪心矩形合并。保留 `NormalIndex` 是为了复现 VXLSE/3ds Max OBJ 流程中的逐体素光照法线；合并结果存入 Blender 自定义循环法线。
 - VXL 材质是一张 256×1 的色盘图（最近邻采样），每个四边形的 UV 指向其色盘索引；不生成贴图文件也不走 OBJ 中转。
 - 每个 VXL section 建一个 mesh 对象并挂在 `VXLRoot` 下；HVA 矩阵在渲染时写到 `matrix_basis`，顶点仍保留 section MinBounds；HVA 的位移按 `hva_multiplier * section.Scale` 缩放。
@@ -123,7 +123,7 @@ FastAPI 本地服务（127.0.0.1）
 
 - 源目录含 `.vox` 且没有 `.w3x`/`.m3`/`.vxl` 时进入 VOX 工程；多个 VOX 用主容器选择。解析结构参考 Weaver `js/core/vox.js`：MAIN 下的 SIZE/XYZI/RGBA、nTRN/nGRP/nSHP 场景图、packed rotation 和 pivot 规则。
 - 坐标按 Weaver 的 `(vx, vy, vz) = (-my, -mx, +mz)`；多部件相对位置通过各 section 的 MinBounds 保留，整体 X/Y 居中、Z 从 0 开始。
-- VOX 的 1 基 RGBA 色号按 RGB 最近色映射到 `vxl_palette` 指定的 256 色单位色盘，跳过透明索引 0；索引 16–31 仍由 `apply_house_ramp(..., clear_reserved=False)` 管理。
+- VOX 的 1 基 RGBA 色号按 RGB 最近色映射到 `vxl_palette` 指定的 256 色单位色盘，跳过透明索引 0；这份单位色盘同样只用于绘制 VXL（索引 16–31 仍由所属色管理），SHP 仍走合成自定义色盘。
 - 导入时把转换后的 sections 写成工作目录中的内部 VXL（`write_vxl`），worker 复用 VXL 的外壳减面、色盘材质、场景、影子与导出路径。VOX 是单帧静态模型，无 HVA。
 - VOX 自身没有法线；`w3xrenderer/autonormals.py` 移植 Weaver / VXLSE 的 Tangent Plane AutoNormals，逐表面体素计算法线并写入内部 VXL 的 normal index；`normals_mode=5` 使用 Weaver 的 244 项 RA2 法线表，避免与 CNCMaps 表尾部差异影响光照。
 
@@ -142,7 +142,7 @@ FastAPI 本地服务（127.0.0.1）
 - `mesh` 模式使用固定的轻度平滑（1 次 0.35 强度顶点平均）；`post` 模式提供上述三个可选后处理。暂不做手动硬边/细件标记。
 - 主视觉验收样本：`E:\westwood\workshop\bfrt.vxl`（另可用 `TITAN.vox`、`SCOUT（侦察机）.vox`、`deal2 baznd.vxl`、`狸猫tru.vxl` 做回归）。
 - BFRT 基准方向：界面显示 `19/32`，对应 API `directionIndex=18`（0 基）；后续平滑/渲染对比默认用该方向。
-- VXL / VOX 原始默认朝向为 ↓；装载时统一再转 180°，使默认方向 0 为 ↑。
+- VXL / VOX 原始几何朝向为 ↓；装载时把模型根节点旋转 180°，使模型本体以及顶/侧视图默认朝 ↑。方向 0 还需要 VXL/VOX 的渲染 `yaw_offset` 再补 180°，这样相机视图和每个动作的 SHP 首帧才是 ↑；去掉这个相机偏移会回到 ↓。引擎方向字母约定不变：`N=↗`，SHP 首帧 ↑ 对应引擎的 `NW`，不要把 N 当首帧。
 - 旧 BFRT 视觉保底（2026-12-16 修复前）：方向 19（API `directionIndex=18`）的经典渲染，截图保存于 `docs/assets/bfrt_baseline_classic_dir19.png`。修复后 BFRT（工程 `assetType=air`）按 `air` 场景、原始尺寸、无地面遮挡输出，当前样例为 `docs/assets/bfrt_air_classic_fixed_dir19.png`，需重新确认基准。HD-2D 默认关闭；开启时默认 `post`（三种后处理可选）。
 
 ---
@@ -310,7 +310,7 @@ palette/current.pal          当前工作色盘（如已生成）
   - 缺失通道保持静止变换；
   - 源帧 `FirstFrame` 和 `NumFrames/FrameRate` 用于展示与范围限制。
 - 动作变换语义：旋转按相对静止姿态的 delta 处理（post-multiply `q_rest * q_anim`），平移按相对静止局部位的偏移相加。不要把 NoWS 脚本里直接把通道值当绝对变换的写法当成动画标准；以成熟 H 帧基准校准。
-- 方向序：默认方向 0 为 ↑，整体/动作朝向可在箭头上叠加。步兵按 RA2Scripts 主入口的 `-45°`（8 向）逆时针，坦克/飞行器按 `+45°` / `+11.25°` 顺时针；实现上步兵用 `(N/2 - i) mod N`，坦克/飞行器用 `(N/2 + i) mod N`。引擎方向字母映射为 `N=↗、NE=→、E=↘、SE=↓、S=↙、SW=←、W=↖、NW=↑`。步兵方向序对齐 H01..H08（H01=↑）；建筑 4 向暂保持原顺序。
+- 方向序：默认方向 0 为 ↑，每个动作的 SHP 首帧都必须是 ↑；整体/动作朝向可在箭头上叠加。步兵按 RA2Scripts 主入口的 `-45°`（8 向）逆时针，坦克/飞行器按 `+45°` / `+11.25°` 顺时针；实现上步兵用 `(N/2 - i) mod N`，坦克/飞行器用 `(N/2 + i) mod N`。引擎方向字母映射为 `N=↗、NE=→、E=↘、SE=↓、S=↙、SW=←、W=↖、NW=↑`；`N=↗` 是引擎约定，SHP 首帧 ↑ 对应 `NW`。步兵方向序对齐 H01..H08（H01=↑）；建筑 4 向暂保持原顺序。
 - 对每个启用的 Clip，按“源起/源止/输出总长度 N”均匀采样：
   - N=1 取源起；
   - N>1 第 k 帧取 `round(start + (end-start)*k/(N-1))`；
@@ -463,6 +463,7 @@ palette/current.pal          当前工作色盘（如已生成）
 ### 8.3 取色流程
 
 1. 关闭所属色显示（所属色区域按原贴图颜色渲染），只取待机动作的 8 个方向（建筑 4 向）。
+   - VXL/VOX 关闭所属色显示时使用未套所属色的 `vxlBasePalette` 渲染；取色后剔除 unit 色盘 16–31（以及当前所属色阶）中的颜色，再把 16–31 填成所属色专属色阶。VXL 的 `vxlRenderPalette` 只用于 3D 渲染，不进入 SHP 色盘。
 2. 普通颜色：收集不透明像素，按出现频率保留常用色到 1–15、32–239（最多 223 个）；映射到 6-bit 色盘空间，重复色合并，不进行色系均匀化。
 3. 自发光颜色：单独从自发光 pass 收集，填入 240–255；没有发光源时保留不使用。
 4. 所属色 16–31：从 GUI 所属色生成 16 级明暗；16 为基色，31 最暗。GUI 所属色可任意自定义并在修改后自动重建 16–31；也可手动编辑或导入/导出 `.pal` 覆盖。自动取色会保留手工编辑的 16–31 和 240–255，不会重置所属色。

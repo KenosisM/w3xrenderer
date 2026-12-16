@@ -1084,7 +1084,12 @@ class RenderWorker:
         hi = points.max(axis=0)
         center = (lo + hi) * 0.5
         radius = float(np.linalg.norm(points - center, axis=1).max())
-        self.vxl_root.location = Vector((-float(center[0]), -float(center[1]), 0.0))
+        # VXL/VOX are authored facing ↓.  Bake the default 180° flip into the
+        # model root at load time, so top/side views and thumbnails also show
+        # the default direction as ↑.  The renderer yaw offset no longer adds
+        # this 180° separately.
+        self.vxl_root.location = Vector((float(center[0]), float(center[1]), 0.0))
+        self.vxl_root.rotation_euler = (0.0, 0.0, math.pi)
         self.center = Vector((0.0, 0.0, 0.0))
         self.radius = max(radius, 0.001)
         self.min_z = 0.0

@@ -125,6 +125,17 @@ def palette_from_extraction(colors: list[list[int]], hex_color: str) -> list[lis
     return pal
 
 
+def filter_house_colors(colors: list[list[int]], palettes) -> list[list[int]]:
+    """Remove extracted colors that collide with a palette's house ramp."""
+    keys = set()
+    for palette in palettes:
+        if not palette or len(palette) < 32:
+            continue
+        for index in range(HOUSE_START, HOUSE_END + 1):
+            keys.add(_quant_key(palette[index]))
+    return [c for c in colors if _quant_key(c) not in keys]
+
+
 def read_pal(path: Path) -> list[list[int]]:
     b = path.read_bytes()
     if len(b) < 768:

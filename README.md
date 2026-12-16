@@ -89,7 +89,7 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 
 把含 `.vxl` 的目录填入源目录扫描；同一目录有多个 VXL 时可在顶部容器下拉里切换。若存在同名 `.hva`，会读取它的帧和各 section 的变换矩阵；没有 HVA 时是单帧静态模型。
 
-- 设置页的“VXL / VOX 色盘文件”指定 `unittem.pal` 或 `unitsno.pal` 等 256 色色盘；VXL 没有贴图，颜色来自色盘。
+- 设置页的“VXL / VOX 色盘文件”指定 `unittem.pal` 或 `unitsno.pal` 等 256 色色盘；VXL 没有贴图，绘制颜色来自这份 unit 色盘。SHP 不直接使用 unit 色盘：导出色盘仍是从待机渲染帧合成的自定义色盘，16–31 专属所属色，unit 色盘里的原色不会和所属色混在一起。
 - 索引 16–31 按所属色色盘重算，换颜色后会实时更新；其它索引（包括 240–255）保持色盘原值。
 - 网格生成只保留外壳：相邻实体体素之间的面全部丢弃；外表面按同色 + 同 VXL 法线合并成四边形。法线使用 VXL 自带的法线表，而不是简单的面法线，避免灯光和 VXLSE/3ds Max 输出差异过大。
 - 不走 OBJ 中转，直接在 Blender 中生成减面网格；VXL 的 section 仍按 HVA 逐帧变换。
@@ -134,7 +134,7 @@ output/<baseName>_<timestamp>/
 
 - 建筑每组方向输出 `<baseName>_<group>.shp`，例如 `_main_1.shp`。
 - 坦克 / 飞行器 / 步兵：普通帧在前，影子帧在后。
-- SHP 使用项目当前调色盘；如果色盘还没提取，导出前会自动从待机 8 帧取色。
+- SHP 使用项目当前的自定义色盘；如果色盘还没提取，导出前会自动从待机 8 帧取色。VXL/VOX 的 unit 渲染色盘不会被写到 `palette.pal`。
 - SHP 打包前会按 alpha 预转为索引 PNG，并校验没有空帧；ImageShaper 产生的受限 ACL 也会在导出时重置，普通用户可正常打开。
 - 打开 SHP 查看颜色时，需要在 SHP Builder 里加载同目录的 `palette.pal`；SHP 本身只存索引，不嵌入调色盘。
 

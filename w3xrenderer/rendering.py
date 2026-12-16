@@ -32,6 +32,15 @@ def _hd2d_enabled(project) -> bool:
     return bool(project.get("hd2d") and project.get("sourceKind") in ("vxl", "vox"))
 
 
+def _render_palette(project, house_color_on: bool = True):
+    if project.get("sourceKind") in ("vxl", "vox"):
+        key = "vxlRenderPalette" if house_color_on else "vxlBasePalette"
+        colors = project.get(key) or []
+        if len(colors) >= 256:
+            return colors
+    return project.get("palette", {}).get("colors") or []
+
+
 def _hd2d_mode(project) -> str:
     if not _hd2d_enabled(project):
         return "classic"
@@ -302,7 +311,7 @@ def get_worker(project: dict) -> BlenderWorker:
                 payload["vxl_file"] = str(Path(project["sourceDir"]) / project["vxlFile"])
             if project.get("hvaFile"):
                 payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
-            payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
+            payload["vxl_palette"] = _render_palette(project)
             payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
         w.call("load", payload, timeout=180)
@@ -353,13 +362,14 @@ def yaw_offset(project: dict, clip: dict | None = None) -> float:
         base = 0.0
     else:
         base = 90.0
-    # SC2 M3/glTF models face +X in Blender while the W3X reference faces
-    # +Y, so the M3 stream needs one extra 90° to make direction 1 = ↑.
+        # SC2 M3/glTF models face +X in Blender while the W3X reference faces
+        # +Y, so the M3 stream needs one extra 90° to make direction 1 = ↑.
         if project.get("sourceKind") == "m3":
             base += 90.0
-        # VXL/VOX files are authored with their default direction pointing
-        # down (↓).  Rotate them at load so the default direction is up (↑),
-        # matching the workbench's direction 0 convention.
+        # VXL/VOX are authored facing down (↓); the worker bakes a 180° root
+        # rotation at load so that the model itself (including top/side views)
+        # faces up (↑).  The render yaw additionally flips the camera view so
+        # that direction 0 / the first SHP frame is up as well.
         if project.get("sourceKind") in ("vxl", "vox"):
             base += 180.0
         base += float(project.get("sceneRotation", 0.0))
@@ -429,7 +439,7 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "house_blend": project.get("houseBlend", "multiply"),
         "house_color_on": bool(house_color_on),
         "m3_house_channel": project.get("m3HouseChannel", "A"),
-        "vxl_palette": project.get("palette", {}).get("colors") or [],
+        "vxl_palette": _render_palette(project, house_color_on),
     }
 
 
@@ -483,7 +493,7 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
                     pass
     if _hd2d_enabled(project) and kind == "body" and apply_outline:
         apply_hd2d_outline(
-            output, project.get("palette", {}).get("colors") or [],
+            output, _render_palette(project),
             int(project.get("hd2dOutlineWidth", 1) or 1),
             int((project.get("canvas") or {}).get("width", 512)),
         )
@@ -537,7 +547,7 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
                     pass
     if _hd2d_enabled(project) and apply_outline:
         apply_hd2d_outline(
-            body_output, project.get("palette", {}).get("colors") or [],
+            body_output, _render_palette(project),
             int(project.get("hd2dOutlineWidth", 1) or 1),
             int((project.get("canvas") or {}).get("width", 512)),
         )

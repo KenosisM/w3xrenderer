@@ -21,6 +21,16 @@ MAPPING_FILE = ROOT / "config" / "action_mapping.json"
 DIRECTION_OVERRIDES = [1, 4, 8, 16, 32, 64, 128]
 
 
+def _vxl_palettes(base_palette, house: str):
+    """Return (render base, render palette, SHP palette) for VXL/VOX."""
+    base = [[int(v) for v in c[:3]] for c in base_palette[:256]]
+    render = [[int(v) for v in c[:3]] for c in base]
+    pal.apply_house_ramp(render, house, clear_reserved=False)
+    shp = pal.palette_empty()
+    pal.apply_house_ramp(shp, house)
+    return base, render, shp
+
+
 def _snap_rotation(value: float, mode: str) -> float:
     v = max(-360.0, min(360.0, float(value)))
     if mode == "snap45":
@@ -299,16 +309,16 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
             "VOX 需要目标色盘文件：请在设置里指定 vxl_palette（例如 unittem.pal）"
         )
     palette = pal.read_pal(palette_path)
-    pal.apply_house_ramp(palette, house, clear_reserved=False)
+    vxl_base_palette, render_palette, shp_palette = _vxl_palettes(palette, house)
     vox_data = voxsrc.parse_vox(primary_file)
-    converted = voxsrc.vox_to_sections(vox_data, palette)
+    converted = voxsrc.vox_to_sections(vox_data, render_palette)
     sections = converted.get("sections") or []
     if not sections:
         raise RuntimeError("VOX 里没有可转换的体素：" + str(primary_file))
     work_dir = data_root() / "cache" / "work" / pid
     vxl_rel = Path("vox") / (stem + ".vxl")
     vxl_path = work_dir / vxl_rel
-    vxlsrc.write_vxl(vxl_path, sections, palette=palette)
+    vxlsrc.write_vxl(vxl_path, sections, palette=render_palette)
 
     if asset_type == "air" and "air" in scene_ids():
         base_scene = "air"
@@ -351,6 +361,8 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "voxFile": primary_file.name,
         "vxlFile": vxl_rel.as_posix(),
         "vxlPalette": str(palette_path),
+        "vxlBasePalette": vxl_base_palette,
+        "vxlRenderPalette": render_palette,
         "primaryContainer": stem,
         "primaryContainerFile": primary_file.name,
         "containers": containers,
@@ -377,7 +389,7 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "directions": directions,
         "supersample": int(cfg.get("render", {}).get("supersample", 2)),
         "building": {"kind": "normal", "workAnimations": []},
-        "palette": {"colors": palette, "houseBase": house, "extracted": False},
+        "palette": {"colors": shp_palette, "houseBase": house, "extracted": False},
         "output": {"baseName": stem, "includeShadows": True},
         "warnings": warnings,
         "createdAt": time.time(),
@@ -427,7 +439,7 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
             )
     else:
         palette = pal.read_pal(palette_path)
-    pal.apply_house_ramp(palette, house, clear_reserved=False)
+    vxl_base_palette, render_palette, shp_palette = _vxl_palettes(palette, house)
 
     if asset_type == "air" and "air" in scene_ids():
         base_scene = "air"
@@ -473,6 +485,8 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "hvaFile": hva_file.name if hva_file is not None else "",
         "hvaFrames": frames,
         "vxlPalette": str(palette_path) if palette_path is not None else "",
+        "vxlBasePalette": vxl_base_palette,
+        "vxlRenderPalette": render_palette,
         "primaryContainer": stem,
         "primaryContainerFile": primary_file.name,
         "containers": containers,
@@ -499,7 +513,7 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "directions": directions,
         "supersample": int(cfg.get("render", {}).get("supersample", 2)),
         "building": {"kind": "normal", "workAnimations": []},
-        "palette": {"colors": palette, "houseBase": house, "extracted": False},
+        "palette": {"colors": shp_palette, "houseBase": house, "extracted": False},
         "output": {"baseName": stem, "includeShadows": True},
         "warnings": [],
         "createdAt": time.time(),
@@ -732,6 +746,28 @@ def normalize_project(project: dict) -> dict:
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
     elif project.get("sourceKind") in ("vxl", "vox"):
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
+        house = project.get("houseColor", "#7B2FD1")
+        if not project.get("vxlRenderPalette") or len(project.get("vxlRenderPalette") or []) < 256:
+            render = [list(c) for c in (project.get("palette", {}).get("colors") or [])][:256]
+            if len(render) < 256:
+                render = pal.palette_empty()
+            base = None
+            source_path = str(project.get("vxlPalette") or "").strip()
+            if source_path:
+                try:
+                    pth = Path(source_path)
+                    if pth.is_file():
+                        base = pal.read_pal(pth)
+                except Exception:
+                    base = None
+            if base is None or len(base) < 256:
+                base = [list(c) for c in render]
+            project["vxlRenderPalette"] = [list(c) for c in render]
+            project["vxlBasePalette"] = [list(c) for c in base][:256]
+            custom = pal.palette_empty()
+            pal.apply_house_ramp(custom, house)
+            project["palette"] = {"colors": custom, "houseBase": house, "extracted": False}
+        pal.apply_house_ramp(project["vxlRenderPalette"], house, clear_reserved=False)
         project["hd2d"] = bool(project.get("hd2d", False))
         width = int(project.get("hd2dOutlineWidth", 1) or 1)
         project["hd2dOutlineWidth"] = max(1, min(2, width))

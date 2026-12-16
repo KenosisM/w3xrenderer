@@ -340,6 +340,8 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     if p.get("houseColor") != before_house:
         pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
                              clear_reserved=p.get("sourceKind") not in ("vxl", "vox"))
+        if p.get("vxlRenderPalette"):
+            pal.apply_house_ramp(p["vxlRenderPalette"], p["houseColor"], clear_reserved=False)
         p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
     preview_cache.cancel(pid)
@@ -693,8 +695,6 @@ def _custom_palette_parts(project: dict):
 def api_palette_extract(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     try:
-        if p.get("sourceKind") in ("vxl", "vox"):
-            raise ValueError("VXL 没有贴图，颜色来自色盘文件；不支持从贴图取色")
         asset = p.get("assetType")
         clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
         if asset != "building" and clip is None:
@@ -705,7 +705,7 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
         directions = [int(round(i * step)) % total_dirs for i in range(sample_count)]
         directions = sorted(set(directions))
         mat = tex.build_material_map(p, house_color_on=False, damage_layer=None)
-        if not mat and p.get("sourceKind") != "m3":
+        if not mat and p.get("sourceKind") not in ("m3", "vxl", "vox"):
             raise ValueError("没有可渲染的贴图")
         cache = data_root() / "cache" / "palette_extract" / pid
         cache.mkdir(parents=True, exist_ok=True)
@@ -720,6 +720,10 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
         colors = pal.extract_common_colors(images, limit=len(pal.NORMAL_SLOTS))
         if not colors:
             raise ValueError("渲染图中没有可取色的像素")
+        if p.get("sourceKind") in ("vxl", "vox"):
+            colors = pal.filter_house_colors(colors, [
+                p.get("vxlBasePalette"), p.get("vxlRenderPalette"), p.get("palette", {}).get("colors"),
+            ])
         custom_house, custom_emissive = _custom_palette_parts(p)
         palette = pal.palette_from_extraction(colors, p.get("houseColor", "#7B2FD1"))
         if custom_house is not None:
@@ -767,6 +771,8 @@ def api_housecolor(pid: str, payload: dict = Body(...)):
     p["houseColor"] = payload.get("houseColor", "#7B2FD1")
     pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
                          clear_reserved=p.get("sourceKind") not in ("vxl", "vox"))
+    if p.get("vxlRenderPalette"):
+        pal.apply_house_ramp(p["vxlRenderPalette"], p["houseColor"], clear_reserved=False)
     p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
     return {"project": p}
