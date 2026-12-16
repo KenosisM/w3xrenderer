@@ -140,6 +140,7 @@ FastAPI 本地服务（127.0.0.1）
 - 主视觉验收样本：`E:\westwood\workshop\bfrt.vxl`（另可用 `TITAN.vox`、`SCOUT（侦察机）.vox`、`deal2 baznd.vxl`、`狸猫tru.vxl` 做回归）。
 - BFRT 基准方向：界面显示 `19/32`，对应 API `directionIndex=18`（0 基）；后续平滑/渲染对比默认用该方向。
 - VXL / VOX 原始默认朝向为 ↓；装载时统一再转 180°，使默认方向 0 为 ↑。
+- 当前 BFRT 视觉保底：方向 19（API `directionIndex=18`）的**经典渲染**（HD-2D 关闭、带影子、512×512、所属色以工程为准）；截图保存于 `docs/assets/bfrt_baseline_classic_dir19.png`。HD-2D 继续作为实验模式，默认关闭。
 
 ---
 
