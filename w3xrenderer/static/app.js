@@ -5,7 +5,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const ASSET_LABELS = { vehicle: "坦克", infantry: "步兵", building: "建筑", air: "飞行器" };
-const GAME_LABELS = { ra2: "RA2", ra3: "RA3", cnc3: "C&C3", cnc4: "C&C4", sc2: "SC2", unknown: "未知" };
+const GAME_LABELS = { ra2: "RA2", ra3: "RA3", cnc3: "C&C3", cnc4: "C&C4", sc2: "SC2", vox: "VOX", unknown: "未知" };
 const LAYER_LABELS = { house: "所属色", light: "轻损", heavy: "重损", empty_damaged: "空受损", occupied_damaged: "进驻受损" };
 const LAYER_DESCS = {
   house: "只标记所属色区域；渲染时按正片叠底/颜色模式改色，底层纹理保留，最终写色盘 16–31。",
@@ -767,11 +767,12 @@ function syncRightPanel() {
   $("#houseColorHex").value = (p.houseColor || "#7B2FD1").toUpperCase();
   const m3 = p.sourceKind === "m3";
   const addBlend = document.querySelector('#houseBlend option[value="add"]');
+  const supportsAdd = p.sourceKind === "m3" || p.sourceKind === "vxl" || p.sourceKind === "vox";
   if (addBlend) {
-    addBlend.hidden = !m3;
-    addBlend.disabled = !m3;
+    addBlend.hidden = !supportsAdd;
+    addBlend.disabled = !supportsAdd;
   }
-  if (!m3 && $("#houseBlend")?.value === "add") $("#houseBlend").value = "multiply";
+  if (!supportsAdd && $("#houseBlend")?.value === "add") $("#houseBlend").value = "multiply";
   const m3Row = $("#m3HouseChannelRow");
   const m3Note = $("#m3HouseNote");
   if (m3Row) m3Row.style.display = m3 ? "" : "none";
@@ -1384,6 +1385,8 @@ function renderPaintTextureList() {
       ? `<div class="empty">SC2 M3 直接使用模型贴图自带的通道作为所属色遮罩，<br>不需要在这里涂抹；到“渲染”页选择“SC2 所属色通道”。</div>`
       : S.project?.sourceKind === "vxl"
       ? `<div class="empty">VXL 没有贴图；颜色来自色盘，16–31 为所属色。</div>`
+      : S.project?.sourceKind === "vox"
+      ? `<div class="empty">VOX 没有贴图；RGB 颜色会按最近的单位色盘颜色近似映射。</div>`
       : `<div class="empty">没有可渲染贴图。<br>项目里没有 DiffuseTexture。</div>`;
     return;
   }
@@ -2201,7 +2204,7 @@ function pathsFormHtml(prefix, settings) {
     ${field("MakeSKN", "MakeSKN", paths.makeskn_exe || "bin/MakeSKN.exe", "bin/MakeSKN.exe", "已随包内置；通常不用改")}
     ${field("M3ToGlb", "M3 转换器", paths.m3_to_glb_exe || "bin/m3-to-glb/m3-to-glb.exe", "bin/m3-to-glb/m3-to-glb.exe", "SC2 M3 → GLB；已随包内置")}
     ${field("M3TextureDir", "SC2 贴图目录", paths.m3_texture_dir || "", "", "可选；留空时从模型目录向上查找 Textures 文件夹")}
-    ${field("VxlPalette", "VXL 色盘文件", paths.vxl_palette || "", "", "VXL 默认用单位色盘，例如 unittem.pal / unitsno.pal")}
+    ${field("VxlPalette", "VXL / VOX 色盘文件", paths.vxl_palette || "", "", "VXL 原始色盘；VOX 用它做 RGB 最近色映射。例如 unittem.pal / unitsno.pal")}
     ${field("DataRoot", "数据目录", paths.data_root || "data", "data", "项目、缓存放这里；相对路径按程序目录解析")}
     ${field("OutputRoot", "输出目录", paths.output_root || "output", "output", "SHP、INI、PNG、色盘和 manifest 导出到这里；相对路径按程序目录解析")}
     <div class="panel-note">ImageShaper、MakeSKN 和 M3 转换器已随包内置；相对路径按程序目录解析。Blender 必须指向已有的 blender.exe。</div>`;

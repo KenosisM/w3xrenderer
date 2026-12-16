@@ -119,6 +119,14 @@ FastAPI 本地服务（127.0.0.1）
 - 相机和灯光来自 `config/base_scenes.json` 的 `vxl` 场景（从 `ra2 vxl  scene.max` 提取）；新 VXL 工程默认使用该场景。VXL 的 root 保留 Z 原点，X/Y 居中，便于与既有地板和方向系统复用。
 - VXL 的过程预览（draft）只渲染本体，不跑影子 pass；最终导出仍按 `includeShadows` 生成本体和影子。当 `assetType=air` 时，Worker 额外接收 Aircraft 基准场景的 shadow-light 描述，影子射线用该灯并随方向 rig 旋转；本体灯光仍然是 VXL 场景。
 
+### 2.5 MagicaVoxel VOX 输入
+
+- 源目录含 `.vox` 且没有 `.w3x`/`.m3`/`.vxl` 时进入 VOX 工程；多个 VOX 用主容器选择。解析结构参考 Weaver `js/core/vox.js`：MAIN 下的 SIZE/XYZI/RGBA、nTRN/nGRP/nSHP 场景图、packed rotation 和 pivot 规则。
+- 坐标按 Weaver 的 `(vx, vy, vz) = (-my, -mx, +mz)`；多部件相对位置通过各 section 的 MinBounds 保留，整体 X/Y 居中、Z 从 0 开始。
+- VOX 的 1 基 RGBA 色号按 RGB 最近色映射到 `vxl_palette` 指定的 256 色单位色盘，跳过透明索引 0；索引 16–31 仍由 `apply_house_ramp(..., clear_reserved=False)` 管理。
+- 导入时把转换后的 sections 写成工作目录中的内部 VXL（`write_vxl`），worker 复用 VXL 的外壳减面、色盘材质、场景、影子与导出路径。VOX 是单帧静态模型，无 HVA。
+- VOX 自身没有法线；内部 VXL 用 `normals_mode=0`，网格生成时回退到几何面法线。Weaver 的逐体素自动法线算法暂未移植，后续需要更接近 Weaver 光照时可补上。
+
 ---
 
 ## 3. 运行目录与工程文件

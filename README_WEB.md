@@ -1,6 +1,6 @@
-# W3X / M3 / VXL → RA2 渲染工作台
+# W3X / M3 / VXL / VOX → RA2 渲染工作台
 
-本地 Web 服务：扫描 RA3 / C&C3 / C&C4 的 W3X 模型、SC2 的 M3 模型和 RA2 的 VXL 体素模型，预览动画，绘制所属色与受损遮罩，取色，导出 PNG 帧序列、`.pal`，并通过内置 ImageShaper 生成 SHP 与配套 INI。
+本地 Web 服务：扫描 RA3 / C&C3 / C&C4 的 W3X 模型、SC2 的 M3 模型、RA2 的 VXL 体素模型和 MagicaVoxel 的 VOX 模型，预览动画，绘制所属色与受损遮罩，取色，导出 PNG 帧序列、`.pal`，并通过内置 ImageShaper 生成 SHP 与配套 INI。
 
 ## 启动
 
@@ -104,6 +104,12 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 - VXL 的专用光照/相机场景来自 `RA2Scripts\ra2 vxl  scene.max`；新 VXL 工程默认选它。
 - VXL 也是单位，成品导出会生成本体帧 + 影子帧。过程预览（draft）默认只渲染本体；`assetType=air` 时本体用 VXL 场景、影子灯用 Aircraft 场景的 `投影灯01`，其余类型用 VXL 场景自己的影子灯。
 - 方向 `↑` 是模型朝上，所以长车在 `↑` 看到的是车头/车尾端视，切到 `→` 才是完整侧面；这是方向定义，不是模型缺失。
+
+## MagicaVoxel VOX
+
+- 把含 `.vox` 的目录填入源目录即可；多文件用顶部主容器切换。解析逻辑参考 Weaver 的 `js/core/vox.js`，多部件场景图的旋转/平移和相对位置会保留。
+- VOX 是 RGB，不是 RA2 色号；导入时按最近色映射到设置页“VXL / VOX 色盘文件”指定的 `.pal`（跳过透明索引 0）。之后 16–31 仍随所属色更新。
+- 导入后会在工作目录生成内部 VXL，后续复用 VXL 的减面外壳、VXL 场景、调色盘、影子和 SHP/INI 导出。VOX 当前是静态单帧，不带 HVA；也还没有移植 Weaver 的逐体素自动法线，暂用几何面法线。
 
 ## 输出结构
 

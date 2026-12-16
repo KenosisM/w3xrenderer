@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import m3 as m3src
 from . import palette as pal
+from . import vox as voxsrc
 from . import vxl as vxlsrc
 from .scenes import default_scene_for, scene_ids
 from .core import (
@@ -267,6 +268,117 @@ def _find_vxl_files(source_dir: Path) -> list[Path]:
     )
 
 
+def _find_vox_files(source_dir: Path) -> list[Path]:
+    return sorted(
+        [p for p in source_dir.iterdir() if p.is_file() and p.suffix.lower() == ".vox"],
+        key=lambda p: p.name.lower(),
+    )
+
+
+def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg: dict,
+                        pid: str, container_file: str | None, base_scene: str | None) -> dict:
+    files = _find_vox_files(source_dir)
+    if not files:
+        raise RuntimeError("no .vox file found in " + str(source_dir))
+    primary_file = None
+    if container_file:
+        wanted = Path(container_file).name.lower()
+        primary_file = next((f for f in files if f.name.lower() == wanted), None)
+        if primary_file is None:
+            raise RuntimeError("selected .vox file was not found: " + container_file)
+    if primary_file is None:
+        same_name = next((f for f in files if f.stem.lower() == source_dir.name.lower()), None)
+        primary_file = same_name or files[0]
+    stem = primary_file.stem
+    house = cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
+    configured = str(cfg.get("vxl_palette") or "").strip()
+    palette_path = resolve_config_path(configured) if configured else None
+    if palette_path is None or not palette_path.is_file():
+        raise RuntimeError(
+            "VOX 需要目标色盘文件：请在设置里指定 vxl_palette（例如 unittem.pal）"
+        )
+    palette = pal.read_pal(palette_path)
+    pal.apply_house_ramp(palette, house, clear_reserved=False)
+    vox_data = voxsrc.parse_vox(primary_file)
+    converted = voxsrc.vox_to_sections(vox_data, palette)
+    sections = converted.get("sections") or []
+    if not sections:
+        raise RuntimeError("VOX 里没有可转换的体素：" + str(primary_file))
+    work_dir = data_root() / "cache" / "work" / pid
+    vxl_rel = Path("vox") / (stem + ".vxl")
+    vxl_path = work_dir / vxl_rel
+    vxlsrc.write_vxl(vxl_path, sections, palette=palette)
+
+    if "vxl" in scene_ids():
+        base_scene = "vxl"
+    elif base_scene not in scene_ids():
+        base_scene = default_scene_for(asset_type)
+    directions = int(cfg.get("defaults", {}).get("directions", {}).get(asset_type, 32))
+    containers = [{"id": f.stem, "file": f.name, "hierarchy": f.stem} for f in files]
+    clip = {
+        "uid": "vox::%s::Model" % stem,
+        "file": primary_file.name,
+        "id": "Model",
+        "hierarchy": stem,
+        "frames": 1,
+        "fps": 30.0,
+        "matched": True,
+        "enabled": True,
+        "actionType": "",
+        "manualActionType": False,
+        "sourceStart": 0,
+        "sourceEnd": 0,
+        "outputFrames": 1,
+        "rotation": 0.0,
+        "directionCount": None,
+        "offsetOverride": False,
+        "offsetX": 0,
+        "offsetY": 0,
+    }
+    warnings = list(converted.get("bad") or [])
+    project = {
+        "schemaVersion": 1,
+        "id": pid,
+        "name": name or source_dir.name,
+        "sourceDir": str(source_dir),
+        "workDir": str(work_dir),
+        "assetType": asset_type,
+        "game": "vox",
+        "sourceKind": "vox",
+        "voxFile": primary_file.name,
+        "vxlFile": vxl_rel.as_posix(),
+        "vxlPalette": str(palette_path),
+        "primaryContainer": stem,
+        "primaryContainerFile": primary_file.name,
+        "containers": containers,
+        "animations": [{"id": "Model", "file": primary_file.name, "hierarchy": stem,
+                        "frames": 1, "fps": 30.0}],
+        "clips": [clip],
+        "textures": [],
+        "ignoredMeshes": [],
+        "masks": {},
+        "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
+                   "offsetX": 0, "offsetY": 0},
+        "houseColor": house,
+        "houseBlend": "add",
+        "baseScene": base_scene,
+        "fullShadow": asset_type == "air",
+        "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
+        "rotationMode": cfg.get("defaults", {}).get("rotationMode", "free"),
+        "materials": {"normalMap": True, "specMap": True, "emissive": True},
+        "directions": directions,
+        "supersample": int(cfg.get("render", {}).get("supersample", 2)),
+        "building": {"kind": "normal", "workAnimations": []},
+        "palette": {"colors": palette, "houseBase": house, "extracted": False},
+        "output": {"baseName": stem, "includeShadows": True},
+        "warnings": warnings,
+        "createdAt": time.time(),
+        "updatedAt": time.time(),
+    }
+    save_project(project)
+    return project
+
+
 def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg: dict,
                         pid: str, container_file: str | None, base_scene: str | None) -> dict:
     files = _find_vxl_files(source_dir)
@@ -394,7 +506,13 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
     pid = project_id_for(source_dir)
     m3_files = m3src.find_m3_files(source_dir)
     vxl_files = _find_vxl_files(source_dir)
+    vox_files = _find_vox_files(source_dir)
     has_w3x = any(p.is_file() and p.suffix.lower() == ".w3x" for p in source_dir.iterdir())
+    if vox_files and (
+        (container_file and Path(container_file).suffix.lower() == ".vox")
+        or (not has_w3x and not m3_files and not vxl_files)
+    ):
+        return _create_vox_project(source_dir, asset_type, name, cfg, pid, container_file, base_scene)
     if vxl_files and (
         (container_file and Path(container_file).suffix.lower() == ".vxl")
         or (not has_w3x and not m3_files)
@@ -592,7 +710,7 @@ def normalize_project(project: dict) -> dict:
                 blend = "add"
             project["m3HouseBlendMigrated"] = True
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
-    elif project.get("sourceKind") == "vxl":
+    elif project.get("sourceKind") in ("vxl", "vox"):
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
     else:
         project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"

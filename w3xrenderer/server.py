@@ -312,7 +312,7 @@ def api_project(pid: str):
 @app.get("/api/projects/{pid}/parts")
 def api_project_parts(pid: str):
     p = _load(pid)
-    if p.get("sourceKind") in ("m3", "vxl"):
+    if p.get("sourceKind") in ("m3", "vxl", "vox"):
         return {"parts": [], "ignoredMeshes": p.get("ignoredMeshes") or []}
     work_file = Path(p["workDir"]) / p.get("primaryContainerFile", "")
     if not work_file.is_file():
@@ -338,7 +338,7 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     normalize_project(p)
     if p.get("houseColor") != before_house:
         pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
-                             clear_reserved=p.get("sourceKind") != "vxl")
+                             clear_reserved=p.get("sourceKind") not in ("vxl", "vox"))
         p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
     preview_cache.cancel(pid)
@@ -352,7 +352,7 @@ def api_preview(pid: str, payload: dict = Body(default={})):
     house_on = bool(payload.get("houseOn", True))
     no_cache = bool(payload.get("noCache", False))
     quality = "final" if payload.get("quality") == "final" else "draft"
-    if p.get("sourceKind") == "vxl" and quality != "final":
+    if p.get("sourceKind") in ("vxl", "vox") and quality != "final":
         # VXL uses a different lighting rig and dense voxel meshes; keep the
         # interactive preview body-only.  The final export still renders the
         # dedicated shadow frames.
@@ -655,7 +655,7 @@ def _custom_palette_parts(project: dict):
 def api_palette_extract(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     try:
-        if p.get("sourceKind") == "vxl":
+        if p.get("sourceKind") in ("vxl", "vox"):
             raise ValueError("VXL 没有贴图，颜色来自色盘文件；不支持从贴图取色")
         asset = p.get("assetType")
         clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
@@ -728,7 +728,7 @@ def api_housecolor(pid: str, payload: dict = Body(...)):
     p = _load(pid)
     p["houseColor"] = payload.get("houseColor", "#7B2FD1")
     pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
-                         clear_reserved=p.get("sourceKind") != "vxl")
+                         clear_reserved=p.get("sourceKind") not in ("vxl", "vox"))
     p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
     return {"project": p}

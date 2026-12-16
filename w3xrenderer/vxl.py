@@ -179,6 +179,118 @@ def find_hva_for(vxl_path: Path) -> Path | None:
     return None
 
 
+def _fixed_ascii(text: str, length: int) -> bytes:
+    raw = bytes((ord(c) if 32 <= ord(c) < 127 else 63) for c in str(text or ""))
+    return raw[:length - 1].ljust(length, b"\0")
+
+
+def write_vxl(path: str | Path, sections: list[dict], palette: list[list[int]] | None = None) -> None:
+    """Write a VXL file from dense-section dicts.
+
+    Used for VOX conversion.  Sections have dense color grids and may use
+    normals_mode 0; the Python mesh builder falls back to geometric face
+    normals when the normal table is unavailable.
+    """
+    path = Path(path)
+    bodies = []
+    section_meta = []
+    for section in sections:
+        size = [int(v) for v in section["size"]]
+        sx, sy, sz = size
+        if sx <= 0 or sy <= 0 or sz <= 0 or sx > 255 or sy > 255 or sz > 255:
+            raise ValueError("invalid VXL section size")
+        grid = np.asarray(section["voxels"], dtype=np.uint8)
+        if grid.shape != (sx, sy, sz):
+            raise ValueError("VXL section grid shape does not match size")
+        cell_count = sx * sy
+        starts = np.full(cell_count, -1, dtype=np.int32)
+        ends = np.full(cell_count, -1, dtype=np.int32)
+        payload = bytearray()
+        for y in range(sy):
+            for x in range(sx):
+                column = grid[x, y, :]
+                if not np.any(column):
+                    continue
+                data_start = len(payload)
+                skip = 0
+                z = 0
+                while z < sz:
+                    if int(column[z]):
+                        run_start = z
+                        while z < sz and int(column[z]):
+                            z += 1
+                        run_len = z - run_start
+                        payload.append(skip & 0xFF)
+                        payload.append(run_len & 0xFF)
+                        for zz in range(run_start, z):
+                            payload.append(int(column[zz]) & 0xFF)
+                            payload.append(0)  # normal index
+                        payload.append(run_len & 0xFF)
+                        skip = 0
+                    else:
+                        skip += 1
+                        z += 1
+                if skip:
+                    payload.extend((skip & 0xFF, 0, 0))
+                index = y * sx + x
+                starts[index] = data_start
+                ends[index] = len(payload) - 1
+        body = bytearray()
+        body.extend(starts.astype("<i4").tobytes())
+        body.extend(ends.astype("<i4").tobytes())
+        body.extend(payload)
+        bodies.append(bytes(body))
+        section_meta.append({
+            "size": size,
+            "start": 0,
+            "end": 4 * cell_count,
+            "data": 8 * cell_count,
+            "min": section.get("min_bounds") or [0.0, 0.0, 0.0],
+            "max": section.get("max_bounds") or [float(sx), float(sy), float(sz)],
+            "normals_mode": int(section.get("normals_mode", 4)),
+        })
+    section_count = len(sections)
+    if not section_count:
+        raise ValueError("no VXL sections to write")
+    body_size = sum(len(b) for b in bodies)
+    header = bytearray()
+    header.extend(_fixed_ascii("Voxel Animation", 16))
+    header.extend(struct.pack("<IIII", 1, section_count, section_count, body_size))
+    header.extend(bytes((16, 31)))
+    palette_bytes = bytes(768)
+    if palette:
+        values = [max(0, min(63, int(round(float(v) * 63.0 / 255.0))))
+                  for color in palette[:256] for v in color[:3]]
+        palette_bytes = bytes(values).ljust(768, b"\0")
+    header.extend(palette_bytes)
+    out = bytearray(header)
+    for index, section in enumerate(sections):
+        out.extend(_fixed_ascii(section.get("name", "Section %d" % index), 16))
+        out.extend(struct.pack("<III", index, 1, 2))
+    body_start = len(out)
+    for body in bodies:
+        out.extend(body)
+    tailer_start = len(out)
+    offsets = []
+    running = 0
+    for body in bodies:
+        offsets.append(running)
+        running += len(body)
+    for index, meta in enumerate(section_meta):
+        base = offsets[index]
+        out.extend(struct.pack("<IIIf", base + meta["start"], base + meta["end"],
+                               base + meta["data"], 1.0))
+        out.extend(struct.pack("<12f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0))
+        out.extend(struct.pack("<6f", *[float(v) for v in meta["min"]],
+                               *[float(v) for v in meta["max"]]))
+        out.extend(struct.pack("<BBBB", meta["size"][0], meta["size"][1],
+                               meta["size"][2], meta["normals_mode"] & 0xFF))
+    if len(out) != tailer_start + 92 * section_count:
+        raise RuntimeError("VXL tailer layout mismatch")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(out))
+
+
 def _greedy_rects(grid: np.ndarray):
     """Yield (i0, i1, j0, j1, color) maximal rectangles of equal nonzero color."""
     h, w = grid.shape

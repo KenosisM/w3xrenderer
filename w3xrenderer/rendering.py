@@ -249,9 +249,10 @@ def get_worker(project: dict) -> BlenderWorker:
             raise BlenderError("project has no primary container file")
         work_dir = Path(project["workDir"])
         source_kind = project.get("sourceKind") or "w3x"
+        worker_source_kind = "vxl" if source_kind == "vox" else source_kind
         payload = {
             "container_file": str(work_dir / primary),
-            "source_kind": source_kind,
+            "source_kind": worker_source_kind,
             "container_id": project.get("primaryContainer", ""),
             "mesh_ids": mesh_ids,
             "elevation": 30.0,
@@ -260,8 +261,11 @@ def get_worker(project: dict) -> BlenderWorker:
         }
         if source_kind == "m3":
             payload["glb_file"] = str(work_dir / project["glbFile"])
-        elif source_kind == "vxl":
-            payload["vxl_file"] = str(Path(project["sourceDir"]) / project["vxlFile"])
+        elif source_kind in ("vxl", "vox"):
+            if source_kind == "vox":
+                payload["vxl_file"] = str(work_dir / project["vxlFile"])
+            else:
+                payload["vxl_file"] = str(Path(project["sourceDir"]) / project["vxlFile"])
             if project.get("hvaFile"):
                 payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
             payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
@@ -405,7 +409,7 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
     if clip:
         if project.get("sourceKind") == "m3":
             anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
-        elif project.get("sourceKind") == "vxl":
+        elif project.get("sourceKind") in ("vxl", "vox"):
             anim = {"frame": int(source_frame)}
         elif clip.get("file"):
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
@@ -432,7 +436,7 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     if clip:
         if project.get("sourceKind") == "m3":
             anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
-        elif project.get("sourceKind") == "vxl":
+        elif project.get("sourceKind") in ("vxl", "vox"):
             anim = {"frame": int(source_frame)}
         elif clip.get("file"):
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
@@ -465,7 +469,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
     cached: it is a positioning tool, not part of the animation preview cache.
     """
     material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
-    if not material_map and project.get("sourceKind") not in ("m3", "vxl"):
+    if not material_map and project.get("sourceKind") not in ("m3", "vxl", "vox"):
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
     pid = project["id"]
     cache = data_root() / "cache" / "previews" / pid
@@ -562,7 +566,7 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
     raw_body = cache / f"{tag}_body_raw.png"
     raw_shadow = cache / f"{tag}_shadow_raw.png"
     mat = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
-    if not mat and project.get("sourceKind") not in ("m3", "vxl"):
+    if not mat and project.get("sourceKind") not in ("m3", "vxl", "vox"):
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
     if include_shadow:
         render_pair_raw(

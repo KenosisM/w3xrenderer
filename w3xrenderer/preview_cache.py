@@ -125,7 +125,7 @@ def _run_target(target: PreviewCacheTarget, project: dict, clip: dict, direction
                 continue
         try:
             layers = rendering.render_preview_layers(
-                project, clip, direction, sf, project.get("sourceKind") != "vxl",
+                project, clip, direction, sf, project.get("sourceKind") not in ("vxl", "vox"),
                 house_on, None, quality="draft"
             )
             data = rendering.preview_layers_payload(layers)
