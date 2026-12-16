@@ -16,7 +16,8 @@
   "render": {
     "supersample": 2,
     "margin": 1.12,
-    "elevation": 30.0
+    "elevation": 30.0,
+    "parallel_workers": 2
   },
   "defaults": {
     "assetType": "vehicle",

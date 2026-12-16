@@ -11,7 +11,9 @@ import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import queue
 
 from fastapi import Body, FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse
@@ -161,6 +163,11 @@ def api_settings_paths(payload: dict = Body(...)):
     vxl_palette = value_of("vxl_palette", "VXL 色盘文件", required=False)
     data_dir = value_of("data_root", "数据目录", required=False) or "data"
     output_dir = value_of("output_root", "输出目录", required=False) or "output"
+    try:
+        parallel_workers = int(payload.get("parallel_workers", 2))
+    except (TypeError, ValueError):
+        parallel_workers = 2
+    parallel_workers = max(1, min(8, parallel_workers))
     for key, label, raw in (
         ("blender", "Blender 可执行文件", blender),
         ("makeskn_exe", "MakeSKN 可执行文件", makeskn),
@@ -199,6 +206,7 @@ def api_settings_paths(payload: dict = Body(...)):
     old_data = str(resolve_config_path(old.get("data_root", "data")))
     new_blender = str(resolve_config_path(blender))
     new_data = str(data_path)
+    old_workers = int((old.get("render") or {}).get("parallel_workers", 2) or 2)
     try:
         save_user_config({
             "blender": blender,
@@ -209,6 +217,7 @@ def api_settings_paths(payload: dict = Body(...)):
                     "vxl_palette": vxl_palette,
             "data_root": data_dir,
             "output_root": output_dir,
+            "render": {"parallel_workers": parallel_workers},
             "setupComplete": True,
         })
     except OSError as exc:
@@ -218,7 +227,7 @@ def api_settings_paths(payload: dict = Body(...)):
     blender_changed = old_blender != new_blender
     if data_root_changed:
         preview_cache.cancel_all()
-    if data_root_changed or blender_changed:
+    if data_root_changed or blender_changed or old_workers != parallel_workers:
         rendering.close_all_workers()
     return {"ok": True, "settings": api_settings(), "dataRootChanged": data_root_changed}
 
@@ -909,6 +918,52 @@ def _palette_has_normal_colors(project: dict) -> bool:
     return False
 
 
+class _RenderPool:
+    """Run independent frame renders through several Blender workers.
+
+    EEVEE already uses the GPU for one frame; the extra speed comes from
+    independent Blender processes rendering different frames at once.
+    """
+
+    def __init__(self, project: dict, count: int | None = None):
+        self.count = max(1, int(count or rendering.parallel_worker_count()))
+        self.workers = [rendering.get_worker(project, slot=i) for i in range(self.count)]
+        self._q = queue.Queue()
+        for worker in self.workers:
+            self._q.put(worker)
+
+    def map(self, tasks, fn, on_done=None, cancel=None):
+        if self.count <= 1:
+            results = []
+            for task in tasks:
+                if cancel is not None and cancel.is_set():
+                    break
+                result = fn(self.workers[0], task)
+                results.append(result)
+                if on_done is not None:
+                    on_done(result)
+            return results
+        results = []
+        with ThreadPoolExecutor(max_workers=self.count) as executor:
+            futures = []
+            for task in tasks:
+                if cancel is not None and cancel.is_set():
+                    break
+                worker = self._q.get()
+                def run(worker=worker, task=task):
+                    try:
+                        return fn(worker, task)
+                    finally:
+                        self._q.put(worker)
+                futures.append(executor.submit(run))
+            for future in futures:
+                result = future.result()
+                results.append(result)
+                if on_done is not None:
+                    on_done(result)
+        return results
+
+
 def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc):
     clips = ordered_clips(p)
     if not clips:
@@ -959,67 +1014,100 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
     frames = []
     turret_normal_paths = {}
     done = 0
+    pool = _RenderPool(p)
 
-    def next_frame_path():
-        return out_group / ("%04d.png" % len(frames))
+    def progress(label: str):
+        nonlocal done
+        done += 1
+        job["progress"] = done
+        job["message"] = "%s 帧 %d/%d" % (label, done, total)
 
-    def record_frame(path, meta):
-        frames.append({"index": len(frames), "file": "groups/main/frames/%04d.png" % len(frames),
-                       **meta})
+    def append_results(results):
+        for result in results:
+            index = len(frames)
+            frames.append({
+                "index": index,
+                "file": "groups/main/frames/%04d.png" % index,
+                **result["meta"],
+            })
+            if result.get("normalKey") is not None:
+                normal_paths[result["normalKey"]] = result["path"]
+            if result.get("turretDirection") is not None:
+                turret_normal_paths[result["turretDirection"]] = result["path"]
 
-    for clip, di, k in normal_plan:
-        if job["cancel"].is_set():
-            job["status"] = "cancelled"; return
+    def render_body(worker, task):
+        index, clip, di, k = task
         sf = rendering.source_frame_at(p, clip, k)
-        raw = tmp / ("f_%06d.png" % done)
-        rendering.render_single_raw(p, mat, clip, di, sf, "body", raw, None)
-        final = next_frame_path()
+        raw = tmp / ("f_%06d.png" % index)
+        final = out_group / ("%04d.png" % index)
+        mask_path = mask_dir / ("%04d.png" % index)
+        rendering.render_single_raw(
+            p, mat, clip, di, sf, "body", raw, None, worker=worker,
+        )
         _write_png(Image.open(raw), final, w, h)
-        mask_path = mask_dir / ("%04d.png" % len(frames))
-        rendering.render_house_mask(p, clip, di, sf, mask_path, part="body")
-        normal_paths[(clip.get("uid"), di, k)] = final
+        rendering.render_house_mask(p, clip, di, sf, mask_path, part="body", worker=worker)
         raw.unlink(missing_ok=True)
-        record_frame(final, {
-            "kind": "body", "part": "body",
-            "action": clip.get("actionType", ""), "direction": di + 1,
-            "directionCount": rendering.effective_direction_count(p, clip),
-            "sourceFrame": sf, "clip": clip.get("id", ""),
-            "houseMask": mask_path.relative_to(base_dir).as_posix(),
-        })
-        done += 1; job["progress"] = done
-        job["message"] = "车身 帧 %d/%d" % (done, total)
+        return {
+            "path": final, "normalKey": (clip.get("uid"), di, k),
+            "meta": {
+                "kind": "body", "part": "body",
+                "action": clip.get("actionType", ""), "direction": di + 1,
+                "directionCount": rendering.effective_direction_count(p, clip),
+                "sourceFrame": sf, "clip": clip.get("id", ""),
+                "houseMask": mask_path.relative_to(base_dir).as_posix(),
+            },
+        }
+
+    body_tasks = [(i, clip, di, k) for i, (clip, di, k) in enumerate(normal_plan)]
+    body_results = pool.map(
+        body_tasks, render_body, on_done=lambda _: progress("车身"),
+        cancel=job["cancel"],
+    )
+    append_results(body_results)
+    if job["cancel"].is_set():
+        job["status"] = "cancelled"; return
 
     if has_turret:
-        for di in range(32):
-            if job["cancel"].is_set():
-                job["status"] = "cancelled"; return
+        def render_turret(worker, task):
+            index, di = task
             raw = tmp / ("t_%03d.png" % di)
+            final = out_group / ("%04d.png" % index)
+            mask_path = mask_dir / ("%04d.png" % index)
             rendering.render_single_raw(
-                p, mat, turret_clip, di, 0, "body", raw, None, part="turret",
+                p, mat, turret_clip, di, 0, "body", raw, None, part="turret", worker=worker,
             )
-            final = next_frame_path()
             _write_png(Image.open(raw), final, w, h)
-            mask_path = mask_dir / ("%04d.png" % len(frames))
             rendering.render_house_mask(
-                p, turret_clip, di, 0, mask_path, part="turret",
+                p, turret_clip, di, 0, mask_path, part="turret", worker=worker,
             )
-            turret_normal_paths[di] = final
             raw.unlink(missing_ok=True)
-            record_frame(final, {
-                "kind": "body", "part": "turret", "action": "Turret",
-                "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
-                "clip": "Turret",
-                "houseMask": mask_path.relative_to(base_dir).as_posix(),
-            })
-            done += 1; job["progress"] = done
-            job["message"] = "炮塔 帧 %d/%d" % (done, total)
+            return {
+                "path": final, "turretDirection": di,
+                "meta": {
+                    "kind": "body", "part": "turret", "action": "Turret",
+                    "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
+                    "clip": "Turret",
+                    "houseMask": mask_path.relative_to(base_dir).as_posix(),
+                },
+            }
+
+        base_index = len(frames)
+        turret_results = pool.map(
+            [(base_index + di, di) for di in range(32)],
+            render_turret, on_done=lambda _: progress("炮塔"), cancel=job["cancel"],
+        )
+        append_results(turret_results)
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
 
     if include_shadow:
-        for clip, di, k in normal_plan:
-            if job["cancel"].is_set():
-                job["status"] = "cancelled"; return
-            raw = tmp / ("s_%06d.png" % done)
-            rendering.render_single_raw(p, mat, clip, di, 0, "shadow", raw, None)
+        def render_body_shadow(worker, task):
+            index, clip, di, k = task
+            raw = tmp / ("s_%06d.png" % index)
+            final = out_group / ("%04d.png" % index)
+            rendering.render_single_raw(
+                p, mat, clip, di, 0, "shadow", raw, None, worker=worker,
+            )
             shadow_im = Image.open(raw).convert("RGBA")
             if shadow_im.size != (w, h):
                 shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
@@ -1028,26 +1116,35 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
                 if body_path is not None and Path(body_path).is_file():
                     shadow_im = rendering.cut_shadow_by_body(shadow_im, Image.open(body_path))
             shadow_im = rendering.binary_shadow_mask(shadow_im)
-            final = next_frame_path()
             shadow_im.save(final)
             raw.unlink(missing_ok=True)
-            record_frame(final, {
-                "kind": "shadow", "part": "body",
-                "action": clip.get("actionType", ""), "direction": di + 1,
-                "directionCount": rendering.effective_direction_count(p, clip),
-                "sourceFrame": rendering.source_frame_at(p, clip, k),
-                "clip": clip.get("id", ""),
-            })
-            done += 1; job["progress"] = done
-            job["message"] = "车身影子 帧 %d/%d" % (done, total)
+            return {
+                "path": final,
+                "meta": {
+                    "kind": "shadow", "part": "body",
+                    "action": clip.get("actionType", ""), "direction": di + 1,
+                    "directionCount": rendering.effective_direction_count(p, clip),
+                    "sourceFrame": rendering.source_frame_at(p, clip, k),
+                    "clip": clip.get("id", ""),
+                },
+            }
+
+        base_index = len(frames)
+        shadow_results = pool.map(
+            [(base_index + i, clip, di, k) for i, (clip, di, k) in enumerate(normal_plan)],
+            render_body_shadow, on_done=lambda _: progress("车身影子"), cancel=job["cancel"],
+        )
+        append_results(shadow_results)
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
 
     if include_shadow and has_turret:
-        for di in range(32):
-            if job["cancel"].is_set():
-                job["status"] = "cancelled"; return
+        def render_turret_shadow(worker, task):
+            index, di = task
             raw = tmp / ("ts_%03d.png" % di)
+            final = out_group / ("%04d.png" % index)
             rendering.render_single_raw(
-                p, mat, turret_clip, di, 0, "shadow", raw, None, part="turret",
+                p, mat, turret_clip, di, 0, "shadow", raw, None, part="turret", worker=worker,
             )
             shadow_im = Image.open(raw).convert("RGBA")
             if shadow_im.size != (w, h):
@@ -1057,16 +1154,26 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
                     shadow_im, Image.open(turret_normal_paths[di]),
                 )
             shadow_im = rendering.binary_shadow_mask(shadow_im)
-            final = next_frame_path()
             shadow_im.save(final)
             raw.unlink(missing_ok=True)
-            record_frame(final, {
-                "kind": "shadow", "part": "turret", "action": "Turret",
-                "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
-                "clip": "Turret",
-            })
-            done += 1; job["progress"] = done
-            job["message"] = "炮塔影子 帧 %d/%d" % (done, total)
+            return {
+                "path": final,
+                "meta": {
+                    "kind": "shadow", "part": "turret", "action": "Turret",
+                    "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
+                    "clip": "Turret",
+                },
+            }
+
+        base_index = len(frames)
+        turret_shadow_results = pool.map(
+            [(base_index + di, di) for di in range(32)],
+            render_turret_shadow, on_done=lambda _: progress("炮塔影子"),
+            cancel=job["cancel"],
+        )
+        append_results(turret_shadow_results)
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
 
     groups.append({"id": "main", "kind": "vehicle_single", "direction": None,
                    "frameCount": len(frames), "frames": frames})
@@ -1092,31 +1199,52 @@ def _render_turret_job(job: dict, p: dict, base_dir: Path, manifest: dict, group
     frames = []
     normal_paths = {}
     done = 0
-    for di in range(32):
-        if job["cancel"].is_set():
-            job["status"] = "cancelled"; return
+    pool = _RenderPool(p)
+
+    def progress(label: str):
+        nonlocal done
+        done += 1
+        job["progress"] = int(job.get("progress", 0) or 0) + 1
+        job["message"] = "%s 帧 %d/%d" % (label, done, total)
+
+    def render_turret_body(worker, task):
+        index, di = task
         raw = tmp / ("t_%03d.png" % di)
+        final = out_group / ("%04d.png" % index)
         rendering.render_single_raw(
-            p, mat, clip, di, 0, "body", raw, None, part="turret",
+            p, mat, clip, di, 0, "body", raw, None, part="turret", worker=worker,
         )
-        final = out_group / ("%04d.png" % len(frames))
         _write_png(Image.open(raw), final, w, h)
-        normal_paths[di] = final
         raw.unlink(missing_ok=True)
+        return {
+            "path": final, "di": di,
+            "meta": {
+                "kind": "body", "action": "Turret", "part": "turret",
+                "direction": di + 1, "directionCount": 32,
+            },
+        }
+
+    body_results = pool.map(
+        [(di, di) for di in range(32)],
+        render_turret_body, on_done=lambda _: progress("炮塔"), cancel=job["cancel"],
+    )
+    for result in body_results:
+        index = len(frames)
         frames.append({
-            "index": len(frames), "file": "groups/turret/frames/%04d.png" % len(frames),
-            "kind": "body", "action": "Turret", "part": "turret",
-            "direction": di + 1, "directionCount": 32,
+            "index": index, "file": "groups/turret/frames/%04d.png" % index,
+            **result["meta"],
         })
-        done += 1; job["progress"] = int(job.get("progress", 0) or 0) + 1
-        job["message"] = "炮塔 帧 %d/%d" % (done, total)
+        normal_paths[result["di"]] = result["path"]
+    if job["cancel"].is_set():
+        job["status"] = "cancelled"; return
+
     if include_shadow:
-        for di in range(32):
-            if job["cancel"].is_set():
-                job["status"] = "cancelled"; return
+        def render_turret_shadow(worker, task):
+            index, di = task
             raw = tmp / ("ts_%03d.png" % di)
+            final = out_group / ("%04d.png" % index)
             rendering.render_single_raw(
-                p, mat, clip, di, 0, "shadow", raw, None, part="turret",
+                p, mat, clip, di, 0, "shadow", raw, None, part="turret", worker=worker,
             )
             shadow_im = Image.open(raw).convert("RGBA")
             if shadow_im.size != (w, h):
@@ -1126,16 +1254,29 @@ def _render_turret_job(job: dict, p: dict, base_dir: Path, manifest: dict, group
                     shadow_im, Image.open(normal_paths[di]),
                 )
             shadow_im = rendering.binary_shadow_mask(shadow_im)
-            final = out_group / ("%04d.png" % len(frames))
             shadow_im.save(final)
             raw.unlink(missing_ok=True)
+            return {
+                "meta": {
+                    "kind": "shadow", "action": "Turret", "part": "turret",
+                    "direction": di + 1, "directionCount": 32,
+                },
+            }
+
+        base_index = len(frames)
+        shadow_results = pool.map(
+            [(base_index + di, di) for di in range(32)],
+            render_turret_shadow, on_done=lambda _: progress("炮塔影子"),
+            cancel=job["cancel"],
+        )
+        for result in shadow_results:
+            index = len(frames)
             frames.append({
-                "index": len(frames), "file": "groups/turret/frames/%04d.png" % len(frames),
-                "kind": "shadow", "action": "Turret", "part": "turret",
-                "direction": di + 1, "directionCount": 32,
+                "index": index, "file": "groups/turret/frames/%04d.png" % index,
+                **result["meta"],
             })
-            done += 1; job["progress"] = int(job.get("progress", 0) or 0) + 1
-            job["message"] = "炮塔影子 帧 %d/%d" % (done, total)
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
     groups.append({
         "id": "turret", "kind": "vehicle_turret", "direction": None,
         "frameCount": len(frames), "frames": frames,
@@ -1172,35 +1313,35 @@ def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, gro
     total = directions * (len(body_roles) + shadow_count)
     job["total"] = total
     done = 0
-    for di in range(directions):
+    pool = _RenderPool(p)
+
+    def render_direction(worker, di):
         gid = "main_%d" % (di + 1)
         frames_dir = base_dir / "groups" / gid / "frames"
         mask_dir = base_dir / "groups" / gid / "masks"
+        frames_dir.mkdir(parents=True, exist_ok=True)
         mask_dir.mkdir(parents=True, exist_ok=True)
         frames = []
-        # body frames
         for role, layer in body_roles:
-            if job["cancel"].is_set():
-                job["status"] = "cancelled"; return
             mat = mat_layers.get(layer or "normal", mat_normal)
             raw = tmp / ("b_%d_%s.png" % (di, role))
-            rendering.render_single_raw(p, mat, None, di, 0, "body", raw, layer)
+            rendering.render_single_raw(
+                p, mat, None, di, 0, "body", raw, layer, worker=worker,
+            )
             final = frames_dir / ("%04d.png" % len(frames))
             _write_png(Image.open(raw), final, w, h)
             mask_path = mask_dir / ("%04d.png" % len(frames))
             rendering.render_house_mask(
-                p, None, di, 0, mask_path, damage_layer=layer, part="body",
+                p, None, di, 0, mask_path, damage_layer=layer, part="body", worker=worker,
             )
             raw.unlink(missing_ok=True)
             frames.append({"index": len(frames), "file": "groups/%s/frames/%04d.png" % (gid, len(frames)),
                            "kind": "body", "role": role, "damageLayer": layer, "direction": di + 1,
                            "houseMask": "groups/%s/masks/%04d.png" % (gid, len(frames))})
-            done += 1; job["progress"] = done; job["message"] = "%s 帧 %d/%d" % (gid, done, total)
-        # one shadow render per direction; reuse for the mandated shadow slots
-        if job["cancel"].is_set():
-            job["status"] = "cancelled"; return
         raw = tmp / ("s_%d.png" % di)
-        rendering.render_single_raw(p, mat_no_house, None, di, 0, "shadow", raw, None)
+        rendering.render_single_raw(
+            p, mat_no_house, None, di, 0, "shadow", raw, None, worker=worker,
+        )
         shadow_im = Image.open(raw).convert("RGBA")
         if shadow_im.size != (w, h):
             shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
@@ -1214,11 +1355,28 @@ def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, gro
             _write_png(shadow_im, final, w, h)
             frames.append({"index": len(frames), "file": "groups/%s/frames/%04d.png" % (gid, len(frames)),
                            "kind": "shadow", "role": "shadow_%d" % (s + 1), "direction": di + 1})
-            done += 1; job["progress"] = done
         raw.unlink(missing_ok=True)
-        job["message"] = "%s 完成" % gid
-        groups.append({"id": gid, "kind": "building_main", "direction": di + 1,
-                       "frameCount": len(frames), "frames": frames})
+        return {
+            "group": {"id": gid, "kind": "building_main", "direction": di + 1,
+                      "frameCount": len(frames), "frames": frames},
+            "count": len(frames),
+        }
+
+    def on_direction(result):
+        nonlocal done
+        done += result["count"]
+        job["progress"] = done
+        job["message"] = "%s 完成" % result["group"]["id"]
+
+    results = pool.map(
+        list(range(directions)), render_direction, on_done=on_direction,
+        cancel=job["cancel"],
+    )
+    if job["cancel"].is_set():
+        job["status"] = "cancelled"
+        return
+    for result in results:
+        groups.append(result["group"])
 
 
 def _group_shp_name(base: str, group: dict) -> str:
@@ -1349,5 +1507,5 @@ def api_job_cancel(job_id: str):
 
 @app.on_event("shutdown")
 def _shutdown():
-    for pid in list(rendering._WORKERS.keys()):
+    for pid in {key[0] for key in list(rendering._WORKERS.keys())}:
         _closed_worker(pid)

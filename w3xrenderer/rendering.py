@@ -258,9 +258,10 @@ class BlenderWorker:
 # Per-project worker management + render orchestration
 # ---------------------------------------------------------------------------
 
-_WORKERS: dict[str, BlenderWorker] = {}
-_LOAD_KEYS: dict[str, str] = {}
+_WORKERS: dict[tuple[str, int], BlenderWorker] = {}
+_LOAD_KEYS: dict[tuple[str, int], str] = {}
 _WORKER_LOCK = threading.RLock()
+_MATERIAL_LOCK = threading.Lock()
 
 
 def _blender_exe():
@@ -272,8 +273,19 @@ def worker_script_path():
     return ROOT / "blender" / "worker.py"
 
 
-def get_worker(project: dict) -> BlenderWorker:
+def parallel_worker_count() -> int:
+    cfg = load_app_config().get("render") or {}
+    try:
+        count = int(cfg.get("parallel_workers", 2))
+    except (TypeError, ValueError):
+        count = 2
+    return max(1, min(8, count))
+
+
+def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
     pid = project["id"]
+    slot = max(0, int(slot))
+    key = (pid, slot)
     all_mesh_ids = sorted({m for t in project.get("textures", []) if channel_path(t, "diffuse") for m in t.get("mesh_ids", [])})
     ignored = set(project.get("ignoredMeshes") or [])
     mesh_ids = [m for m in all_mesh_ids if m not in ignored]
@@ -292,13 +304,13 @@ def get_worker(project: dict) -> BlenderWorker:
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
     with _WORKER_LOCK:
-        if pid in _WORKERS and _LOAD_KEYS.get(pid) == load_key:
-            w = _WORKERS[pid]
+        if key in _WORKERS and _LOAD_KEYS.get(key) == load_key:
+            w = _WORKERS[key]
             if w.proc is not None and w.proc.poll() is None:
                 return w
-        if pid in _WORKERS:
+        if key in _WORKERS:
             try:
-                _WORKERS[pid].stop()
+                _WORKERS[key].stop()
             except Exception:
                 pass
         w = BlenderWorker(_blender_exe(), worker_script_path(), data_root() / "logs")
@@ -343,17 +355,21 @@ def get_worker(project: dict) -> BlenderWorker:
             payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
         w.call("load", payload, timeout=180)
-        _WORKERS[pid] = w
-        _LOAD_KEYS[pid] = load_key
+        _WORKERS[key] = w
+        _LOAD_KEYS[key] = load_key
         return w
 
 
 def close_worker(project_id: str):
     with _WORKER_LOCK:
-        w = _WORKERS.pop(project_id, None)
-        _LOAD_KEYS.pop(project_id, None)
-    if w:
-        w.stop()
+        workers = []
+        for key in list(_WORKERS):
+            if key[0] == project_id:
+                workers.append(_WORKERS.pop(key, None))
+                _LOAD_KEYS.pop(key, None)
+    for w in workers:
+        if w:
+            w.stop()
 
 
 def close_all_workers():
@@ -508,8 +524,8 @@ def source_frame_at(project: dict, clip: dict, k: int) -> int:
 
 def render_single_raw(project, material_map, clip, direction_index, source_frame, kind, output,
                       damage_layer=None, supersample=None, draft=False, extra_canvas=None,
-                      house_color_on=True, apply_outline=True, part="body"):
-    worker = get_worker(project)
+                      house_color_on=True, apply_outline=True, part="body", worker=None):
+    worker = worker or get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
     if clip:
@@ -558,9 +574,9 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
 def render_pair_raw(project, material_map, clip, direction_index, source_frame,
                     body_output, shadow_output, damage_layer=None, body_supersample=None,
                     draft=False, extra_canvas=None, house_color_on=True, apply_outline=True,
-                    part="body"):
+                    part="body", worker=None):
     """Render body + binary shadow in one worker round-trip for preview caching."""
-    worker = get_worker(project)
+    worker = worker or get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
     if clip:
@@ -611,9 +627,9 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
 
 
 def render_house_mask(project, clip, direction_index: int, source_frame: int,
-                      output, damage_layer=None, part: str = "body"):
+                      output, damage_layer=None, part: str = "body", worker=None):
     """Render an unlit screen-space mask of pixels carrying the house overlay."""
-    worker = get_worker(project)
+    worker = worker or get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
     if clip:
@@ -623,7 +639,8 @@ def render_house_mask(project, clip, direction_index: int, source_frame: int,
             anim = {"frame": int(source_frame)}
         elif clip.get("file"):
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
-    mat = build_material_map(project, house_color_on=True, damage_layer=damage_layer)
+    with _MATERIAL_LOCK:
+        mat = build_material_map(project, house_color_on=True, damage_layer=damage_layer)
     payload = _render_payload(
         project, clip, mat, anim, direction_index, "body", output,
         source_frame=source_frame, damage_layer=damage_layer,

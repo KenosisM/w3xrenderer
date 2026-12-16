@@ -2277,6 +2277,7 @@ function collectMappingRules(asset) {
 function pathsFormHtml(prefix, settings) {
   const paths = settings?.paths || {};
   const resolved = paths.resolved || {};
+  const parallelWorkers = Number(settings?.render?.parallel_workers || 2);
   const field = (id, label, value, placeholder, hint) => `
     <div class="form-row">
       <label for="${prefix}${id}">${label}</label>
@@ -2292,6 +2293,13 @@ function pathsFormHtml(prefix, settings) {
     ${field("VxlPalette", "VXL / VOX 色盘文件", paths.vxl_palette || "", "", "VXL 原始色盘；VOX 用它做 RGB 最近色映射。例如 unittem.pal / unitsno.pal")}
     ${field("DataRoot", "数据目录", paths.data_root || "data", "data", "项目、缓存放这里；相对路径按程序目录解析")}
     ${field("OutputRoot", "输出目录", paths.output_root || "output", "output", "SHP、INI、PNG、色盘和 manifest 导出到这里；相对路径按程序目录解析")}
+    <div class="form-row">
+      <label for="${prefix}ParallelWorkers">并行渲染进程</label>
+      <select id="${prefix}ParallelWorkers" class="text" style="flex:1;min-width:160px">
+        ${[1,2,3,4,6,8].map(n => `<option value="${n}" ${n === parallelWorkers ? "selected" : ""}>${n}</option>`).join("")}
+      </select>
+    </div>
+    <div class="panel-note">多个 Blender 进程同时用 GPU 渲染不同帧；1 = 关闭并行。默认 2。单帧预览不会因这个设置变快，导出帧序列会并行。</div>
     <div class="panel-note">ImageShaper、MakeSKN 和 M3 转换器已随包内置；相对路径按程序目录解析。Blender 必须指向已有的 blender.exe。</div>`;
 }
 
@@ -2306,6 +2314,7 @@ function collectPathsForm(prefix) {
     vxl_palette: val("VxlPalette"),
     data_root: val("DataRoot") || "data",
     output_root: val("OutputRoot") || "output",
+    parallel_workers: Number(val("ParallelWorkers") || 2),
   };
 }
 
