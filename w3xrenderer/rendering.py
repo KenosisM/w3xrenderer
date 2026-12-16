@@ -41,6 +41,19 @@ def _render_palette(project, house_color_on: bool = True):
     return project.get("palette", {}).get("colors") or []
 
 
+def _house_mask_map(project: dict) -> dict:
+    if project.get("sourceKind") not in ("w3x",):
+        return {}
+    out = {}
+    for texture in project.get("textures") or []:
+        path = mask_path(project.get("id", ""), texture.get("key", ""), "house")
+        if not path.is_file():
+            continue
+        for mesh_id in texture.get("mesh_ids") or []:
+            out[str(mesh_id)] = str(path)
+    return out
+
+
 def _hd2d_mode(project) -> str:
     if not _hd2d_enabled(project):
         return "classic"
@@ -480,6 +493,7 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "m3_house_channel": project.get("m3HouseChannel", "A"),
         "vxl_palette": _render_palette(project, house_color_on),
         "vxl_part": part,
+        "house_mask_map": _house_mask_map(project),
     }
 
 
@@ -594,6 +608,32 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
             int((project.get("canvas") or {}).get("width", 512)),
         )
     return result
+
+
+def render_house_mask(project, clip, direction_index: int, source_frame: int,
+                      output, damage_layer=None, part: str = "body"):
+    """Render an unlit screen-space mask of pixels carrying the house overlay."""
+    worker = get_worker(project)
+    work_dir = Path(project["workDir"])
+    anim = None
+    if clip:
+        if project.get("sourceKind") == "m3":
+            anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
+        elif project.get("sourceKind") in ("vxl", "vox"):
+            anim = {"frame": int(source_frame)}
+        elif clip.get("file"):
+            anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
+    mat = build_material_map(project, house_color_on=True, damage_layer=damage_layer)
+    payload = _render_payload(
+        project, clip, mat, anim, direction_index, "body", output,
+        source_frame=source_frame, damage_layer=damage_layer,
+        house_color_on=True, part=part,
+    )
+    payload["house_mask_pass"] = True
+    payload["supersample"] = 1
+    payload["draft"] = False
+    worker.call("render", payload, timeout=600)
+    return {"output": str(output)}
 
 
 def render_top_view(project: dict, clip: dict | None, direction_index: int,

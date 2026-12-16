@@ -478,14 +478,9 @@ palette/current.pal          当前工作色盘（如已生成）
 
 ### 8.4 最终 SHP 的硬索引约束（M2）
 
-- M1 在渲染每帧时同时保存 house/emissive 覆盖率 mask（不显示在普通用户界面，随预览/导出缓存）。
-- M2 先调用 ImageShaper 得到 SHP，再做一次只在索引层工作的后处理：
-  - house mask 覆盖的像素 → 强制取 16–31；
-  - emissive mask 覆盖的像素 → 强制取 240–255；
-  - 其余像素若落在 16–31/240–255 → 改到最近的普通色；
-  - 透明像素保持 0；
-  - 影子帧只要求非 0。
-- 该后处理要解码/重编码帧数据（处理 RLE-Zero），并保证 SHP 结构仍被 SHP Builder/游戏识别；此部分在 M2 才实现。
+- 渲染每个正常帧时额外渲染一张 **house mask pass**：M3 使用材质自身的 house 遮罩通道（1-mask），VXL 使用色盘索引 16–31，W3X 使用工程的 house 遮罩图；同一相机、同一部件和阴影遮挡。
+- 在调用 ImageShaper 之前由工具自己做索引：house mask 覆盖的像素强制落入 16–31（按渲染灰度匹配 16 级色阶）；其余像素只允许映射到 1–15 / 32–255，禁止落入 16–31；透明像素保持 0；影子帧不参与 house 索引。
+- ImageShaper 只负责把已经带确定索引的 PNG 压成 RLE-Zero SHP；导出目录保存 mask 帧便于核对（`groups/.../masks/`）。M3 软遮罩以 ≥48 的覆盖阈值判定 house。
 
 ---
 
@@ -581,7 +576,7 @@ output/<baseName>_<timestamp>/
 - ImageShaper 写出的 SHP 带受限 ACL，普通用户 token 无法打开；发布前对最终 SHP 执行 `icacls <file> /reset`，恢复为继承输出目录的权限。
 - 导出前若项目色盘未提取（正常槽全黑），会自动调用现有“从待机 8 帧取色”逻辑，生成色盘后再调用 ImageShaper；用户自定义色盘则直接使用。带炮塔项目的固定导入色盘（`palette.fixed=True`）不会自动取色，直接写入 `palette.pal`。
 - 坦克/飞行器/步兵输出单一 `<base>.shp`，同时写 `<base>.ini`；建筑 4 方向文件各自出 SHP（`<base>_main_1..4.shp`），建筑 INI 仍由用户手写。
-- 色盘始终外部交付 `palette.pal`；SHP 压缩固定为 RLE-Zero。8.4 的硬索引后处理尚未接入，当前由自定义色盘的最近色映射决定索引。
+- 色盘始终外部交付 `palette.pal`；SHP 压缩固定为 RLE-Zero。8.4 的 house 硬索引已在 ImageShaper 前接入；ImageShaper 只做索引帧的 RLE 打包。
 
 ---
 

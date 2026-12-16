@@ -857,6 +857,8 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
         raise RuntimeError("没有勾选任何动作")
     out_group = base_dir / "groups" / "main" / "frames"
     out_group.mkdir(parents=True, exist_ok=True)
+    mask_dir = base_dir / "groups" / "main" / "masks"
+    mask_dir.mkdir(parents=True, exist_ok=True)
     mat = tex.build_material_map(p, house_color_on=True, damage_layer=None)
     w = int(p["canvas"]["width"]); h = int(p["canvas"]["height"])
     tmp = data_root() / "cache" / "render_tmp" / p["id"]
@@ -915,6 +917,8 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
         rendering.render_single_raw(p, mat, clip, di, sf, "body", raw, None)
         final = next_frame_path()
         _write_png(Image.open(raw), final, w, h)
+        mask_path = mask_dir / ("%04d.png" % len(frames))
+        rendering.render_house_mask(p, clip, di, sf, mask_path, part="body")
         normal_paths[(clip.get("uid"), di, k)] = final
         raw.unlink(missing_ok=True)
         record_frame(final, {
@@ -922,6 +926,7 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
             "action": clip.get("actionType", ""), "direction": di + 1,
             "directionCount": rendering.effective_direction_count(p, clip),
             "sourceFrame": sf, "clip": clip.get("id", ""),
+            "houseMask": mask_path.relative_to(base_dir).as_posix(),
         })
         done += 1; job["progress"] = done
         job["message"] = "车身 帧 %d/%d" % (done, total)
@@ -936,12 +941,17 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
             )
             final = next_frame_path()
             _write_png(Image.open(raw), final, w, h)
+            mask_path = mask_dir / ("%04d.png" % len(frames))
+            rendering.render_house_mask(
+                p, turret_clip, di, 0, mask_path, part="turret",
+            )
             turret_normal_paths[di] = final
             raw.unlink(missing_ok=True)
             record_frame(final, {
                 "kind": "body", "part": "turret", "action": "Turret",
                 "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
                 "clip": "Turret",
+                "houseMask": mask_path.relative_to(base_dir).as_posix(),
             })
             done += 1; job["progress"] = done
             job["message"] = "炮塔 帧 %d/%d" % (done, total)
@@ -1107,6 +1117,8 @@ def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, gro
     for di in range(directions):
         gid = "main_%d" % (di + 1)
         frames_dir = base_dir / "groups" / gid / "frames"
+        mask_dir = base_dir / "groups" / gid / "masks"
+        mask_dir.mkdir(parents=True, exist_ok=True)
         frames = []
         # body frames
         for role, layer in body_roles:
@@ -1115,10 +1127,16 @@ def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, gro
             mat = mat_layers.get(layer or "normal", mat_normal)
             raw = tmp / ("b_%d_%s.png" % (di, role))
             rendering.render_single_raw(p, mat, None, di, 0, "body", raw, layer)
-            _write_png(Image.open(raw), frames_dir / ("%04d.png" % len(frames)), w, h)
+            final = frames_dir / ("%04d.png" % len(frames))
+            _write_png(Image.open(raw), final, w, h)
+            mask_path = mask_dir / ("%04d.png" % len(frames))
+            rendering.render_house_mask(
+                p, None, di, 0, mask_path, damage_layer=layer, part="body",
+            )
             raw.unlink(missing_ok=True)
             frames.append({"index": len(frames), "file": "groups/%s/frames/%04d.png" % (gid, len(frames)),
-                           "kind": "body", "role": role, "damageLayer": layer, "direction": di + 1})
+                           "kind": "body", "role": role, "damageLayer": layer, "direction": di + 1,
+                           "houseMask": "groups/%s/masks/%04d.png" % (gid, len(frames))})
             done += 1; job["progress"] = done; job["message"] = "%s 帧 %d/%d" % (gid, done, total)
         # one shadow render per direction; reuse for the mandated shadow slots
         if job["cancel"].is_set():
@@ -1202,8 +1220,14 @@ def _run_render_job(job: dict, project: dict):
             job["message"] = "生成 SHP %d/%d…" % (idx + 1, len(groups))
             shp_path = out_root / _group_shp_name(base, group)
             frame_paths = [out_root / f["file"] for f in group.get("frames", [])]
+            house_masks = [
+                out_root / f["houseMask"] if f.get("houseMask") else None
+                for f in group.get("frames", [])
+            ]
             try:
-                info = shp_pipeline.create_shp(palette_path, frame_paths, shp_path)
+                info = shp_pipeline.create_shp(
+                    palette_path, frame_paths, shp_path, house_masks=house_masks,
+                )
             except Exception as exc:
                 raise RuntimeError("SHP 生成失败（%s）：%s" % (group.get("id", "main"), exc))
             group["shp"] = shp_path.relative_to(out_root).as_posix()

@@ -319,6 +319,7 @@ class RenderWorker:
         self.vxl_root = None
         self.vxl_palette_image = None
         self.vxl_material = None
+        self.vxl_house_mask_material = None
         self.shadow_ray_override_base = None
         self.hd2d = False
         self.asset_type = ""
@@ -349,6 +350,7 @@ class RenderWorker:
         self.vxl_root = None
         self.vxl_palette_image = None
         self.vxl_material = None
+        self.vxl_house_mask_material = None
         self.shadow_ray_override_base = None
         self.hd2d = False
         self.loaded = False
@@ -1044,6 +1046,113 @@ class RenderWorker:
             pass
         self.vxl_material = mat
         return mat
+
+    def _new_mask_material(self, name: str):
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        emission = nt.nodes.new("ShaderNodeEmission")
+        emission.inputs[1].default_value = 1.0
+        nt.links.new(emission.outputs[0], out.inputs["Surface"])
+        return mat, nt, emission
+
+    def _mask_material_from_image(self, name: str, image, channel: str | None = None,
+                                  invert: bool = False):
+        mat, nt, emission = self._new_mask_material(name)
+        if image is None:
+            emission.inputs[0].default_value = (0.0, 0.0, 0.0, 1.0)
+            return mat
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        tex.interpolation = "Linear"
+        source = tex.outputs.get("Color")
+        if channel and channel.upper() == "A":
+            source = tex.outputs.get("Alpha")
+        elif channel and channel.upper() in ("R", "G", "B"):
+            sep = nt.nodes.new("ShaderNodeSeparateColor")
+            nt.links.new(tex.outputs.get("Color"), sep.inputs[0])
+            source = sep.outputs[{"R": "Red", "G": "Green", "B": "Blue"}[channel.upper()]]
+        if source is None:
+            source = tex.outputs.get("Color") or tex.outputs[0]
+        if invert:
+            inv = nt.nodes.new("ShaderNodeMath")
+            inv.operation = "SUBTRACT"
+            inv.use_clamp = True
+            inv.inputs[0].default_value = 1.0
+            nt.links.new(source, inv.inputs[1])
+            source = inv.outputs[0]
+        nt.links.new(source, emission.inputs[0])
+        return mat
+
+    def _vxl_house_mask_material(self):
+        if getattr(self, "vxl_house_mask_material", None) is not None:
+            return self.vxl_house_mask_material
+        image = bpy.data.images.new("VXL_HouseMask", width=256, height=1, alpha=False)
+        image.colorspace_settings.name = "Non-Color"
+        arr = np.zeros((1, 256, 4), dtype=np.float32)
+        arr[0, 16:32, :] = 1.0
+        arr[:, :, 3] = 1.0
+        image.pixels.foreach_set(arr.ravel())
+        image.update()
+        self.vxl_house_mask_material = self._mask_material_from_image(
+            "VXL_HouseMaskMaterial", image,
+        )
+        return self.vxl_house_mask_material
+
+    def _apply_house_mask_materials(self, payload: dict):
+        saved = []
+        def replace(obj, materials):
+            saved.append((obj, list(obj.data.materials)))
+            obj.data.materials.clear()
+            for mat in materials:
+                obj.data.materials.append(mat)
+        if self.source_kind == "vxl":
+            mat = self._vxl_house_mask_material()
+            for rec in self.objects:
+                replace(rec["obj"], [mat] * max(1, len(rec["obj"].data.materials)))
+        elif self.source_kind == "m3":
+            channel = str(payload.get("m3_house_channel") or "A").upper()
+            by_name = {}
+            if channel in ("A", "R", "G", "B"):
+                for rec in self.m3_house_nodes:
+                    by_name[rec["mat"].name] = self._mask_material_from_image(
+                        rec["mat"].name + "__house_mask",
+                        rec["image"].image, channel, invert=True,
+                    )
+            black = self._mask_material_from_image(
+                "M3_house_mask_black", None,
+            )
+            for rec in self.objects:
+                obj = rec["obj"]
+                mats = []
+                for old in obj.data.materials:
+                    mats.append(by_name.get(old.name if old else "", black))
+                replace(obj, mats or [black])
+        else:
+            paths = payload.get("house_mask_map") or {}
+            cache = {}
+            black = self._mask_material_from_image("W3X_house_mask_black", None)
+            for rec in self.objects:
+                obj = rec["obj"]
+                mesh_id = rec.get("mesh_id") or ""
+                path = paths.get(mesh_id)
+                mat = black
+                if path:
+                    if path not in cache:
+                        image = bpy.data.images.load(path, check_existing=True)
+                        try:
+                            image.colorspace_settings.name = "Non-Color"
+                        except Exception:
+                            pass
+                        cache[path] = self._mask_material_from_image(
+                            "W3X_house_mask", image,
+                        )
+                    mat = cache[path]
+                replace(obj, [mat] * max(1, len(obj.data.materials)))
+        bpy.context.view_layer.update()
+        return saved
 
     def _make_normal_material(self):
         """Camera-space normal pass material (RGB = normal * 0.5 + 0.5)."""
@@ -2287,12 +2396,14 @@ class RenderWorker:
         floor_mat = None
         normal_pass = bool(payload.get("normal_pass", False))
         albedo_pass = bool(payload.get("albedo_pass", False))
+        house_mask_pass = bool(payload.get("house_mask_pass", False))
         normal_mat = None
         normal_saved_materials = []
         normal_saved_view = None
         albedo_mat = None
         albedo_saved_materials = []
         albedo_saved_view = None
+        mask_saved = None
         if kind == "shadow":
             ground_z = self.min_z
             bpy.context.view_layer.update()
@@ -2323,6 +2434,8 @@ class RenderWorker:
             if self.asset_type != "air":
                 floor_obj, floor_mesh, floor_mat = self._make_floor_occluder(0.0)
 
+        if house_mask_pass:
+            mask_saved = self._apply_house_mask_materials(payload)
         if normal_pass and kind != "shadow":
             normal_mat = self._make_normal_material()
             for rec in self.objects:
@@ -2377,6 +2490,11 @@ class RenderWorker:
                     pass
             if albedo_mat is not None:
                 bpy.data.materials.remove(albedo_mat)
+            if mask_saved is not None:
+                for obj, materials in mask_saved:
+                    obj.data.materials.clear()
+                    for material in materials:
+                        obj.data.materials.append(material)
             if shadow_saved is not None:
                 for obj, hidden in shadow_saved["objects"]:
                     obj.hide_render = hidden

@@ -84,14 +84,15 @@ def _image_palette(raw: bytes, sentinel: tuple[int, int, int]) -> np.ndarray:
 
 
 def _nearest_normal_indices(rgb: np.ndarray, palette: np.ndarray) -> np.ndarray:
-    """Nearest non-transparent palette index for each RGB row.
+    """Nearest non-transparent, non-house palette index for each RGB row.
 
     ImageShaper treats the top-left RGB as the transparent key colour and maps
     opaque black to index 0 when palette[0] is black, which turns black shadow
     frames into zero-size frames.  We therefore pre-index frames ourselves,
     keeping index 0 strictly for alpha=0 pixels.
     """
-    normal = palette[1:]  # 255 non-transparent entries
+    normal = np.concatenate([palette[1:16], palette[32:256]], axis=0)
+    slots = np.concatenate([np.arange(1, 16), np.arange(32, 256)])
     out = np.empty(len(rgb), dtype=np.uint8)
     for start in range(0, len(rgb), 512):
         part = rgb[start:start + 512][:, None, :]
@@ -103,11 +104,12 @@ def _nearest_normal_indices(rgb: np.ndarray, palette: np.ndarray) -> np.ndarray:
         dg = (pg - part[..., 1]) ** 2
         db = (pb - part[..., 2]) ** 2
         dist = (2.0 + red_mean / 256.0) * dr + 4.0 * dg + (2.0 + (255.0 - red_mean) / 256.0) * db
-        out[start:start + len(part)] = dist.argmin(axis=1) + 1
+        out[start:start + len(part)] = slots[dist.argmin(axis=1)]
     return out
 
 
-def _write_indexed_frame(src: Path, dst: Path, palette: np.ndarray) -> None:
+def _write_indexed_frame(src: Path, dst: Path, palette: np.ndarray,
+                         house_mask: Path | None = None) -> None:
     rgba = np.asarray(Image.open(src).convert("RGBA"))
     h, w = rgba.shape[:2]
     alpha = rgba[..., 3]
@@ -118,6 +120,19 @@ def _write_indexed_frame(src: Path, dst: Path, palette: np.ndarray) -> None:
         unique, inverse = np.unique(colors, axis=0, return_inverse=True)
         mapped = _nearest_normal_indices(unique.astype(np.float64), palette)
         indices[opaque] = mapped[inverse]
+    if house_mask is not None and Path(house_mask).is_file():
+        mask = Image.open(house_mask).convert("L").resize((w, h), Image.Resampling.NEAREST)
+        house = alpha > 0
+        # M3 team-color masks are soft (anti-aliased/texture alpha).  Use the
+        # strong portion of the mask, not a 50% binary threshold.
+        house &= np.asarray(mask, dtype=np.uint8) >= 48
+        if house.any():
+            ramp = palette[16:32] if palette.shape[0] >= 32 else palette[16:]
+            ramp_luma = ramp @ np.array([0.2126, 0.7152, 0.0722])
+            rgb = rgba[..., :3].astype(np.float64)
+            luma = rgb @ np.array([0.2126, 0.7152, 0.0722])
+            nearest = np.abs(luma[..., None] - ramp_luma[None, None, :]).argmin(axis=2) + 16
+            indices[house] = nearest[house]
     out = Image.fromarray(indices, mode="P")
     out.putpalette([int(v) for color in palette for v in color])
     out.save(dst, format="PNG")
@@ -144,7 +159,7 @@ def _reset_permissions(path: Path) -> None:
 
 
 def create_shp(palette_path: Path, frame_paths: list[Path], output_path: Path,
-               exe: Path | None = None) -> dict:
+               exe: Path | None = None, house_masks: list[Path | None] | None = None) -> dict:
     """Convert ordered RGBA PNG frames to one RLE-Zero SHP using ImageShaper.
 
     ImageShaper's command line takes an input wildcard and an *output folder*;
@@ -167,6 +182,8 @@ def create_shp(palette_path: Path, frame_paths: list[Path], output_path: Path,
         raise ShpError("no frames to pack")
     if len(frames) > 65535:
         raise ShpError("SHP supports at most 65535 frames")
+    if house_masks is not None and len(house_masks) != len(frames):
+        raise ShpError("house mask count must match frame count")
     missing = [str(p) for p in frames if not p.is_file()]
     if missing:
         raise ShpError("missing frame for SHP: " + missing[0])
@@ -191,7 +208,10 @@ def create_shp(palette_path: Path, frame_paths: list[Path], output_path: Path,
         temp_palette.write_bytes(bytes(tmp_raw))
         for i, src in enumerate(frames):
             dst = stage_in / ("frame_%05d.png" % i)
-            _write_indexed_frame(src, dst, palette)
+            _write_indexed_frame(
+                src, dst, palette,
+                house_masks[i] if house_masks is not None else None,
+            )
         cmd = [
             str(exe),
             "-p=" + str(temp_palette),
