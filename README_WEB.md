@@ -1,4 +1,6 @@
-# W3X / M3 / VXL / VOX → RA2 渲染工作台
+# SHP工厂
+
+W3X / M3 / VXL / VOX → RA2 SHP 本地 Web 工具。
 
 本地 Web 服务：扫描 RA3 / C&C3 / C&C4 的 W3X 模型、SC2 的 M3 模型、RA2 的 VXL 体素模型和 MagicaVoxel 的 VOX 模型，预览动画，绘制所属色与受损遮罩，取色，导出 PNG 帧序列、`.pal`，并通过内置 ImageShaper 生成 SHP 与配套 INI。
 

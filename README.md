@@ -1,6 +1,8 @@
-# W3X / M3 / VXL / VOX → Blender → RA2 SHP 工具
+# SHP工厂
 
-把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型、《星际争霸 2》的 M3 模型、红警 2 的 VXL 体素模型，以及 MagicaVoxel 的 VOX 模型，转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工作台。
+W3X / M3 / VXL / VOX → Blender → RA2 SHP 本地工具。
+
+把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型、《星际争霸 2》的 M3 模型、红警 2 的 VXL 体素模型，以及 MagicaVoxel 的 VOX 模型，转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工具。
 
 完整界面和操作说明见 [README_WEB.md](README_WEB.md)，设计与实现记录见 [docs/DESIGN.md](docs/DESIGN.md)。
 
