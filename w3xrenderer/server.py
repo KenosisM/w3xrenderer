@@ -471,6 +471,43 @@ def api_top_view(pid: str, payload: dict = Body(default={})):
         raise HTTPException(500, str(exc))
 
 
+@app.post("/api/projects/{pid}/side-view")
+def api_side_view(pid: str, payload: dict = Body(default={})):
+    p = _load(pid)
+    house_on = bool(payload.get("houseOn", True))
+    try:
+        preview_cache.cancel(pid)
+        if p.get("assetType") == "building":
+            direction = max(0, min(3, int(payload.get("directionIndex", 0))))
+            state = payload.get("state") or "normal"
+            layer = tex.damage_layer_for_state(p, state)
+            data = rendering.render_side_view(
+                p, None, direction, 0, house_on=house_on,
+                damage_layer=layer,
+            )
+            return {
+                **data, "clipUid": None, "directionIndex": direction,
+                "directionCount": 4, "sourceFrame": 0,
+            }
+        clip = get_clip(p, payload.get("clipUid")) or idle_clip(p)
+        if clip is None:
+            raise rendering.BlenderError("这个资产没有可用的 W3DAnimation")
+        direction = int(payload.get("directionIndex", 0))
+        dcount = rendering.effective_direction_count(p, clip)
+        direction = max(0, min(dcount - 1, direction))
+        frame = int(payload.get("sourceFrame", clip.get("sourceStart", 0)))
+        frame = max(int(clip.get("sourceStart", 0)), min(int(clip.get("sourceEnd", frame)), frame))
+        data = rendering.render_side_view(
+            p, clip, direction, frame, house_on=house_on,
+        )
+        return {
+            **data, "clipUid": clip["uid"], "directionIndex": direction,
+            "directionCount": dcount, "sourceFrame": frame,
+        }
+    except Exception as exc:
+        raise HTTPException(500, str(exc))
+
+
 @app.get("/api/projects/{pid}/sequence")
 def api_sequence(pid: str):
     p = _load(pid)

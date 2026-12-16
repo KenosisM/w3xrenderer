@@ -382,9 +382,11 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
     pc = project.get("canvas") or {}
     offset_x = pc.get("offsetX", 0.0)
     offset_y = pc.get("offsetY", 0.0)
+    offset_z = pc.get("offsetZ", 0.0)
     if clip is not None and clip.get("offsetOverride"):
         offset_x = clip.get("offsetX", 0.0)
         offset_y = clip.get("offsetY", 0.0)
+        offset_z = clip.get("offsetZ", 0.0)
     # Project JSON uses camelCase; the worker protocol uses snake_case.
     canvas = {
         "width": int(pc.get("width", 512)),
@@ -392,6 +394,7 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "model_scale": float(pc.get("modelScale", 1.0)),
         "offset_x": float(offset_x),
         "offset_y": float(offset_y),
+        "offset_z": float(offset_z),
     }
     margin = float(cfg.get("render", {}).get("margin", 1.12))
     ss = int(project.get("supersample", cfg.get("render", {}).get("supersample", 2)))
@@ -572,6 +575,32 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
         "width": im.width,
         "height": im.height,
         "top": result.get("top_view") or {},
+    }
+
+
+def render_side_view(project: dict, clip: dict | None, direction_index: int,
+                     source_frame: int, house_on: bool = True,
+                     damage_layer: str | None = None) -> dict:
+    """Render the current pose with an orthographic side camera."""
+    material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
+    if not material_map and project.get("sourceKind") not in ("m3", "vxl", "vox"):
+        raise BlenderError("没有可渲染的贴图；请检查贴图路径")
+    pid = project["id"]
+    cache = data_root() / "cache" / "previews" / pid
+    cache.mkdir(parents=True, exist_ok=True)
+    out = cache / f"side_{direction_index}_{int(source_frame)}_{uuid.uuid4().hex[:8]}.png"
+    result = render_single_raw(
+        project, material_map, clip, direction_index, source_frame, "body", out,
+        damage_layer=damage_layer, supersample=1, draft=False,
+        extra_canvas={"view": "side"}, house_color_on=house_on,
+        apply_outline=False,
+    )
+    im = Image.open(out).convert("RGBA")
+    return {
+        "image": _save_base64_png(im),
+        "width": im.width,
+        "height": im.height,
+        "side": result.get("side_view") or {},
     }
 
 

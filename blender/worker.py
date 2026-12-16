@@ -320,6 +320,8 @@ class RenderWorker:
         self.shadow_ray_override_base = None
         self.hd2d = False
         self.asset_type = ""
+        self.top_view_meta = None
+        self.side_view_meta = None
 
     # -- scene setup -------------------------------------------------------
     def _clear_scene(self):
@@ -1831,6 +1833,7 @@ class RenderWorker:
             float(canvas.get("offset_y", 0.0)),
             normal_world_per_px,
         )
+        ground.z = float(canvas.get("offset_z", 0.0) or 0.0)
         self.offset_root.location = ground
 
         try:
@@ -1852,7 +1855,7 @@ class RenderWorker:
         except Exception:
             pass
         cam.data.ortho_scale = top_span
-        top_z = float(self.center.z) + float(radius) * 3.0 + 10.0
+        top_z = max(float(self.center.z), ground.z) + float(radius) * 3.0 + 10.0
         cam.location = (0.0, 0.0, top_z)
         # Keep the top view's horizontal axes aligned with the normal preview
         # so dragging up/right here feels the same as in the rendered view.
@@ -1876,11 +1879,63 @@ class RenderWorker:
             "normal_world_width": normal_world_width,
         }
 
+    def _apply_side_camera(self, canvas: dict, radius: float, right, up,
+                           normal_world_per_px: float, normal_world_width: float):
+        """Orthographic side view used to set the model's vertical offset.
+
+        The camera looks along -X from +X, with +Z up.  The target stays at the
+        world origin, so screen row h/2 is ground z=0.  The returned metadata
+        tells the UI both the world-per-pixel scale and the ground row.
+        """
+        w = max(1, int(canvas.get("width", 512)))
+        h = max(1, int(canvas.get("height", 512)))
+        ground = self._ground_offset(
+            right, up,
+            float(canvas.get("offset_x", 0.0)),
+            float(canvas.get("offset_y", 0.0)),
+            normal_world_per_px,
+        )
+        ground.z = float(canvas.get("offset_z", 0.0) or 0.0)
+        self.offset_root.location = ground
+        center = self.center
+        radius = max(float(radius), 0.001)
+        half_y = max(radius * 1.2, abs(ground.y + center.y) + radius * 1.2)
+        half_z = max(radius * 1.2, abs(ground.z + center.z) + radius * 1.2)
+        side_span = max(2.0 * half_y, 2.0 * half_z * float(w) / float(h)) * 1.08
+        world_per_px = side_span / float(w)
+
+        cam = self.camera
+        cam.data.type = "ORTHO"
+        try:
+            cam.data.sensor_fit = "HORIZONTAL"
+        except Exception:
+            pass
+        cam.data.ortho_scale = side_span
+        side_dir = Vector((1.0, 0.0, 0.0))
+        cam_dist = max(radius * 4.0 + 10.0, abs(ground.x) + radius * 4.0 + 10.0)
+        cam.location = side_dir * cam_dist
+        q = (Vector((0.0, 0.0, 0.0)) - cam.location).to_track_quat("-Z", "Y")
+        cam.rotation_euler = q.to_euler()
+        cam.data.clip_start = 0.01
+        cam.data.clip_end = cam_dist + radius * 8.0 + 1000.0
+        self.side_view_meta = {
+            "world_per_pixel": world_per_px,
+            "span": side_span,
+            "width": w,
+            "height": h,
+            "ground_y": h / 2.0,
+            "ground_z": 0.0,
+            "offset_z": ground.z,
+        }
+
     def _set_camera(self, canvas: dict, radius: float):
         scene = self.scene
         w = int(canvas.get("width", 512))
         h = int(canvas.get("height", 512))
-        top_view = str(canvas.get("view") or "").lower() == "top"
+        view = str(canvas.get("view") or "").lower()
+        top_view = view == "top"
+        side_view = view == "side"
+        offset_z = float(canvas.get("offset_z", 0.0) or 0.0)
         model_scale = max(0.05, float(canvas.get("model_scale", 1.0)))
         cam = self.camera
         cfg = self.camera_cfg or {}
@@ -1918,12 +1973,19 @@ class RenderWorker:
                     ortho_scale,
                 )
                 return
+            if side_view:
+                self._apply_side_camera(
+                    canvas, radius, right, up, world_per_px,
+                    ortho_scale,
+                )
+                return
             ground = self._ground_offset(
                 right, up,
                 float(canvas.get("offset_x", 0.0)),
                 float(canvas.get("offset_y", 0.0)),
                 world_per_px,
             )
+            ground.z = offset_z
             self.offset_root.location = ground
             # Orbit the camera (and, in render(), the light rig) around the
             # stationary model for RA2-style direction changes.
@@ -1961,12 +2023,16 @@ class RenderWorker:
         if top_view:
             self._apply_top_camera(canvas, radius, right, up, world_per_px, ortho_scale)
             return
+        if side_view:
+            self._apply_side_camera(canvas, radius, right, up, world_per_px, ortho_scale)
+            return
         ground = self._ground_offset(
             right, up,
             float(canvas.get("offset_x", 0.0)),
             float(canvas.get("offset_y", 0.0)),
             world_per_px,
         )
+        ground.z = offset_z
         self.offset_root.location = ground
         view_dir = Matrix.Rotation(getattr(self, "rig_orbit", 0.0), 3, "Z") @ base_loc.normalized()
         cam_dist = max(dist, radius * 4.0 + abs(ground.dot(view_dir)) + 10.0)
@@ -2003,6 +2069,7 @@ class RenderWorker:
             raise RuntimeError("worker not loaded")
         scene = self.scene
         self.top_view_meta = None
+        self.side_view_meta = None
         kind = payload.get("kind", "body")
         canvas = payload.get("canvas") or {}
         width = int(canvas.get("width", 512))
@@ -2171,6 +2238,8 @@ class RenderWorker:
                   "elapsed_sec": time.time() - t0}
         if self.top_view_meta is not None:
             result["top_view"] = self.top_view_meta
+        if self.side_view_meta is not None:
+            result["side_view"] = self.side_view_meta
         return result
 
     def cmd_render(self, payload):

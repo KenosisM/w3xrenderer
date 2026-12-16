@@ -201,6 +201,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
             "offsetOverride": False,
             "offsetX": 0,
             "offsetY": 0,
+            "offsetZ": 0,
             "m3Idle": is_idle,
         })
 
@@ -235,7 +236,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "ignoredMeshes": [],
         "masks": {},
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
-                   "offsetX": 0, "offsetY": 0},
+                   "offsetX": 0, "offsetY": 0, "offsetZ": 0},
         "houseColor": house,
         "houseBlend": "add",
         "m3HouseBlendMigrated": True,
@@ -360,7 +361,7 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "ignoredMeshes": [],
         "masks": {},
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
-                   "offsetX": 0, "offsetY": 0},
+                   "offsetX": 0, "offsetY": 0, "offsetZ": 0},
         "houseColor": house,
         "houseBlend": "add",
         "hd2d": False,
@@ -482,7 +483,7 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "ignoredMeshes": [],
         "masks": {},
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
-                   "offsetX": 0, "offsetY": 0},
+                   "offsetX": 0, "offsetY": 0, "offsetZ": 0},
         "houseColor": house,
         "houseBlend": "add",
         "hd2d": False,
@@ -587,6 +588,7 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
             "offsetOverride": False,
             "offsetX": 0,
             "offsetY": 0,
+            "offsetZ": 0,
         }
         clips.append(clip)
     # Start with a single enabled idle clip as a safe default. Everything
@@ -623,7 +625,7 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
         "ignoredMeshes": [],
         "masks": {},
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
-                   "offsetX": 0, "offsetY": 0},
+                   "offsetX": 0, "offsetY": 0, "offsetZ": 0},
         "houseColor": house,
         "houseBlend": "multiply",
         "baseScene": base_scene,
@@ -757,16 +759,18 @@ def normalize_project(project: dict) -> dict:
         clip["offsetOverride"] = bool(clip.get("offsetOverride", False))
         clip["offsetX"] = max(-4096, min(4096, int(clip.get("offsetX", 0))))
         clip["offsetY"] = max(-4096, min(4096, int(clip.get("offsetY", 0))))
+        clip["offsetZ"] = max(-4096.0, min(4096.0, float(clip.get("offsetZ", 0) or 0)))
         sequence_dir = str(clip.get("sequenceDir") or "").upper()
         clip["sequenceDir"] = sequence_dir if sequence_dir in ("N", "NE", "E", "SE", "S", "SW", "W", "NW") else None
     project.setdefault("canvas", {})
-    for k, v in {"width": 512, "height": 512, "modelScale": 1.0, "offsetX": 0, "offsetY": 0}.items():
+    for k, v in {"width": 512, "height": 512, "modelScale": 1.0, "offsetX": 0, "offsetY": 0, "offsetZ": 0.0}.items():
         project["canvas"].setdefault(k, v)
     project["canvas"]["width"] = max(16, min(2048, int(project["canvas"]["width"])))
     project["canvas"]["height"] = max(16, min(2048, int(project["canvas"]["height"])))
     project["canvas"]["modelScale"] = max(0.2, min(16.0, float(project["canvas"]["modelScale"])))
     project["canvas"]["offsetX"] = int(project["canvas"].get("offsetX", 0))
     project["canvas"]["offsetY"] = int(project["canvas"].get("offsetY", 0))
+    project["canvas"]["offsetZ"] = max(-4096.0, min(4096.0, float(project["canvas"].get("offsetZ", 0) or 0)))
     if asset == "building":
         # Building frame layouts (6/8 frames) always include shadow slots.
         project.setdefault("output", {})["includeShadows"] = True

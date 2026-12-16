@@ -73,6 +73,7 @@ def _cache_key(project: dict, clip: dict, direction: int, house_on: bool) -> str
     clip_fields = (
         "uid", "id", "file", "frames", "sourceStart", "sourceEnd", "outputFrames",
         "rotation", "directionCount", "hierarchy", "actionType",
+        "offsetOverride", "offsetX", "offsetY", "offsetZ",
     )
     fields = {
         "cacheVersion": 1,

@@ -124,6 +124,8 @@ const S = {
   previewScheduledNoCache: false,
   topView: null,
   topViewSeq: 0,
+  sideView: null,
+  sideViewSeq: 0,
   previewSuppressDraft: false,
   previewQuality: "draft",
   previewLayers: { composite: null, body: null, shadow: null },
@@ -218,13 +220,13 @@ function clipDirectionCount(clip) {
 // translation, so dragging never asks Blender to re-render animation frames.
 function effectiveCanvasOffset() {
   const p = S.project;
-  if (!p) return { x: 0, y: 0 };
+  if (!p) return { x: 0, y: 0, z: 0 };
   const clip = selectedClip();
   if (clip && clip.offsetOverride) {
-    return { x: intOr(clip.offsetX, 0), y: intOr(clip.offsetY, 0) };
+    return { x: intOr(clip.offsetX, 0), y: intOr(clip.offsetY, 0), z: Number(clip.offsetZ || 0) };
   }
   const c = p.canvas || {};
-  return { x: intOr(c.offsetX, 0), y: intOr(c.offsetY, 0) };
+  return { x: intOr(c.offsetX, 0), y: intOr(c.offsetY, 0), z: Number(c.offsetZ || 0) };
 }
 function panTargetIsAction() {
   const clip = selectedClip();
@@ -238,7 +240,7 @@ function updateOffsetReadout() {
     return;
   }
   const off = effectiveCanvasOffset();
-  el.textContent = `${panTargetIsAction() ? "动作" : "项目"} X ${off.x} · Y ${off.y}`;
+  el.textContent = `${panTargetIsAction() ? "动作" : "项目"} X ${off.x} · Y ${off.y} · Z ${off.z.toFixed(1)}`;
 }
 function applyPreviewPan() {
   const img = $("#previewImg");
@@ -1157,7 +1159,7 @@ function renderTimeline() {
       <label title="只给当前动作叠加的起始朝向，默认 ↑；与整体朝向相加">动作朝向</label>
       <select id="tlRotation" class="select">${rotationArrowOptions(clip.rotation)}</select>
       <label title="当前动作渲染多少个方向帧；继承项目 = 使用项目方向数（步兵通常 8，坦克/飞行器通常 32）。">方向数</label><select id="tlDirections" class="select">${dirOptions}</select>
-      <label class="check" title="勾选后当前动作使用独立的地面 XY 偏移；不勾选则继承项目的画布平移。"><input type="checkbox" id="tlOffsetOverride" ${clip.offsetOverride ? "checked" : ""}> 覆盖画布平移</label>
+<label class="check" title="勾选后当前动作使用独立的 XY 偏移和离地高度；不勾选则继承项目的画布平移/高度。"><input type="checkbox" id="tlOffsetOverride" ${clip.offsetOverride ? "checked" : ""}> 覆盖画布平移 / 高度</label>
       <span class="small muted">勾选后在预览画面拖动当前动作偏移</span>
       ${sequenceDirField(clip)}
     </div>
@@ -1168,7 +1170,7 @@ function renderTimeline() {
     </div>
     <div class="tl-fields"><label class="check"><input type="checkbox" id="tlLoop" ${S.loopPreview ? "checked" : ""}> 循环预览</label><span class="spacer"></span><span class="tl-notes">当前帧 ${S.sourceFrame} / ${end}</span></div>
     <div class="tl-notes">长度缩放：${clip.frames} 源帧范围中的 ${end - start + 1} 帧 → ${intOr(clip.outputFrames, 1)} 输出帧（均匀重采样）。只改播放长度，不改变源文件。</div>
-    <div class="tl-notes">动作朝向只叠加在当前动作上，整体朝向叠加在所有动作上；两者默认都是 ↑，相加后得到最终朝向，导出时方向 0 也按它旋转。方向数只决定渲染几个方向帧；覆盖画布平移勾选后，当前动作使用独立的地面 XY 偏移。</div>
+<div class="tl-notes">动作朝向只叠加在当前动作上，整体朝向叠加在所有动作上；两者默认都是 ↑，相加后得到最终朝向，导出时方向 0 也按它旋转。方向数只决定渲染几个方向帧；覆盖画布平移勾选后，当前动作使用独立的地面 XY 偏移和离地高度。</div>
     <div class="tl-notes">导出块顺序：动作 → 方向 → 时间帧，普通帧在前，影子帧在后。Sequence 方向只在单向/单向带方向的 Sequence 行使用，用来选择引用哪个方向的帧块。</div>
     <div class="tl-notes">每个动作独立保存：起始帧、结束帧、输出总长度、动作类型、朝向、方向数与是否覆盖画布平移。</div>`;
   updateSpeedChip();
@@ -1264,6 +1266,7 @@ function onTimelineFieldChange(target) {
     if (clip.offsetOverride) {
       clip.offsetX = intOr(S.project.canvas.offsetX, 0);
       clip.offsetY = intOr(S.project.canvas.offsetY, 0);
+      clip.offsetZ = Number(S.project.canvas.offsetZ || 0);
     }
     updateOffsetReadout();
     scheduleProjectSync();
@@ -2650,6 +2653,245 @@ async function resetTopView() {
   if (S.topView === tv) await loadTopViewImage();
 }
 
+function sideViewTargetLabel() {
+  const tv = S.sideView;
+  if (!tv) return "";
+  if (tv.clipUid) {
+    const clip = clipByUid(tv.clipUid);
+    return `当前动作：${clip ? (clip.actionType || clip.id) : "—"}（覆盖高度）`;
+  }
+  return "当前：项目离地高度";
+}
+
+function sideViewTargetElevation(tv) {
+  if (tv?.clipUid) {
+    const clip = clipByUid(tv.clipUid);
+    return Number(clip?.offsetZ || 0);
+  }
+  return Number(S.project?.canvas?.offsetZ || 0);
+}
+
+function setSideViewTargetElevation(tv, z) {
+  const nz = clamp(Number(z) || 0, -4096, 4096);
+  const rounded = Math.round(nz * 100) / 100;
+  if (tv.clipUid) {
+    const clip = clipByUid(tv.clipUid);
+    if (clip) clip.offsetZ = rounded;
+  } else if (S.project?.canvas) {
+    S.project.canvas.offsetZ = rounded;
+  }
+  return rounded;
+}
+
+function updateSideViewReadout() {
+  const tv = S.sideView;
+  if (!tv) return;
+  const target = $("#sideViewTarget");
+  if (target) target.textContent = sideViewTargetLabel();
+  const z = sideViewTargetElevation(tv);
+  const readout = $("#sideViewOffsets");
+  if (readout) readout.textContent = `离地高度 Z ${z.toFixed(2)}`;
+  updateOffsetReadout();
+}
+
+function drawSideViewOverlay() {
+  const tv = S.sideView;
+  const c = $("#sideViewOverlay");
+  if (!tv || !c || !tv.width || !tv.height) return;
+  c.width = tv.width;
+  c.height = tv.height;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, tv.width, tv.height);
+  const gy = Number.isFinite(tv.groundY) ? tv.groundY : tv.height / 2;
+  const base = Math.max(1, Math.round(Math.max(tv.width, tv.height) / 512));
+  ctx.save();
+  ctx.setLineDash([10 * base, 7 * base]);
+  ctx.lineWidth = base * 3;
+  ctx.strokeStyle = "rgba(0, 0, 0, .78)";
+  ctx.beginPath();
+  ctx.moveTo(0, gy); ctx.lineTo(tv.width, gy);
+  ctx.stroke();
+  ctx.lineWidth = base;
+  ctx.strokeStyle = "rgba(255, 245, 170, .95)";
+  ctx.beginPath();
+  ctx.moveTo(0, gy); ctx.lineTo(tv.width, gy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const fs = Math.max(12, Math.round(tv.width / 42));
+  ctx.font = `${fs}px "Segoe UI", sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  ctx.lineWidth = Math.max(2, base + 1);
+  ctx.strokeStyle = "rgba(0, 0, 0, .75)";
+  ctx.fillStyle = "rgba(255, 245, 170, .98)";
+  const label = "地面 Z=0";
+  ctx.strokeText(label, 10, gy - 8);
+  ctx.fillText(label, 10, gy - 8);
+  ctx.restore();
+}
+
+async function loadSideViewImage() {
+  const tv = S.sideView;
+  if (!tv || !S.project) return;
+  tv.loadSeq = (tv.loadSeq || 0) + 1;
+  const loadSeq = tv.loadSeq;
+  const loading = $("#sideViewLoading");
+  const img = $("#sideViewImg");
+  const stage = $("#sideViewStage");
+  if (loading) {
+    loading.classList.remove("hidden");
+    loading.textContent = "渲染侧视图…";
+  }
+  if (img) img.style.visibility = "hidden";
+  if (stage) stage.style.background = PREVIEW_BACKGROUNDS[S.previewBg] || PREVIEW_BACKGROUNDS.blue;
+  try {
+    const res = await api(`/api/projects/${S.project.id}/side-view`, "POST", topViewPayload());
+    if (S.sideView !== tv || tv.loadSeq !== loadSeq) return;
+    tv.width = res.width;
+    tv.height = res.height;
+    tv.worldPerPixel = Number(res.side?.world_per_pixel || 0);
+    tv.groundY = Number(res.side?.ground_y || res.height / 2);
+    tv.loading = false;
+    if (stage) stage.style.setProperty("--tv-aspect", `${res.width} / ${res.height}`);
+    if (!img) return;
+    img.onload = () => {
+      if (S.sideView !== tv || tv.loadSeq !== loadSeq) return;
+      img.style.transform = "translate(0px, 0px)";
+      img.style.visibility = "visible";
+      tv.imageShift = { x: 0, y: 0 };
+      loading?.classList.add("hidden");
+      drawSideViewOverlay();
+      updateSideViewReadout();
+    };
+    img.onerror = () => {
+      if (loading) {
+        loading.classList.remove("hidden");
+        loading.textContent = "侧视图图片加载失败";
+      }
+    };
+    img.src = res.image;
+  } catch (e) {
+    if (S.sideView !== tv || tv.loadSeq !== loadSeq) return;
+    if (loading) {
+      loading.classList.remove("hidden");
+      loading.textContent = "侧视图渲染失败：" + e.message;
+    }
+    toast("侧视图渲染失败：" + e.message, true, 9000);
+  }
+}
+
+function bindSideViewEvents() {
+  const stage = $("#sideViewStage");
+  if (!stage) return;
+  $("#sideViewDone")?.addEventListener("click", closeModal);
+  $("#sideViewReset")?.addEventListener("click", resetSideView);
+
+  stage.addEventListener("pointerdown", e => {
+    const tv = S.sideView;
+    if (!tv || tv.loading || e.button !== 0 || !e.target.closest("#sideViewStage")) return;
+    const img = $("#sideViewImg");
+    if (!img || !img.naturalWidth) return;
+    e.preventDefault();
+    tv.drag = {
+      pointerId: e.pointerId,
+      startX: e.clientX, startY: e.clientY,
+      baseZ: sideViewTargetElevation(tv),
+      baseShiftY: tv.imageShift?.y || 0,
+      moved: false,
+    };
+    stage.classList.add("dragging");
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+  stage.addEventListener("pointermove", e => {
+    const tv = S.sideView;
+    const drag = tv?.drag;
+    if (!tv || !drag || drag.pointerId !== e.pointerId) return;
+    const dyClient = e.clientY - drag.startY;
+    if (!dyClient) return;
+    drag.moved = true;
+    const scale = tv.width / Math.max(1, stage.clientWidth);
+    const dyPx = dyClient * scale;
+    setSideViewTargetElevation(tv, drag.baseZ - dyPx * (tv.worldPerPixel || 0));
+    tv.imageShift = { x: 0, y: drag.baseShiftY + dyClient };
+    const img = $("#sideViewImg");
+    if (img) img.style.transform = `translate(0px, ${tv.imageShift.y}px)`;
+    updateSideViewReadout();
+    e.preventDefault();
+  });
+  const finish = e => {
+    const tv = S.sideView;
+    const drag = tv?.drag;
+    if (!tv || !drag || (e.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+    tv.drag = null;
+    stage.classList.remove("dragging");
+    try { stage.releasePointerCapture(drag.pointerId); } catch (err) { /* ignore */ }
+    if (drag.moved) saveSilently();
+  };
+  stage.addEventListener("pointerup", finish);
+  stage.addEventListener("pointercancel", finish);
+}
+
+async function openSideView() {
+  if (!S.project) { toast("还没有打开工程", true); return; }
+  if (S.saveTimer) {
+    clearTimeout(S.saveTimer);
+    S.saveTimer = null;
+  }
+  const savePromise = saveNow(false);
+  S.panSavePromise = savePromise;
+  try { await savePromise; } finally {
+    if (S.panSavePromise === savePromise) S.panSavePromise = null;
+  }
+  if (!S.project) return;
+  const clip = selectedClip();
+  const targetClip = clip && clip.offsetOverride ? clip : null;
+  const seq = ++S.sideViewSeq;
+  S.sideView = {
+    seq, clipUid: targetClip?.uid || null,
+    loading: true, width: 0, height: 0, worldPerPixel: 0, groundY: 0,
+    imageShift: { x: 0, y: 0 }, drag: null,
+  };
+  openModal("调整模型高度（侧视）", `<div class="topview-wrap">
+    <div class="topview-stage" id="sideViewStage">
+      <img id="sideViewImg" alt="模型侧视图" draggable="false">
+      <canvas id="sideViewOverlay"></canvas>
+      <div class="topview-loading" id="sideViewLoading">渲染侧视图…</div>
+    </div>
+    <div class="topview-bar">
+      <span class="chip gray" id="sideViewTarget"></span>
+      <span class="spacer"></span>
+      <button class="btn small" id="sideViewReset">归零</button>
+      <button class="btn primary small" id="sideViewDone">完成</button>
+    </div>
+    <div class="topview-readout"><span id="sideViewOffsets"></span><span>拖动模型只改变离地高度 Z；虚线是地面 Z=0。</span></div>
+    <div class="panel-note">侧视图从 +X 方向看，虚线明确标出地面。拖动时模型图像直接跟随，松手自动保存；关闭后正常预览按新高度刷新。</div>
+  </div>`);
+  bindSideViewEvents();
+  updateSideViewReadout();
+  await loadSideViewImage();
+}
+
+async function resetSideView() {
+  const tv = S.sideView;
+  if (!tv || !S.project) return;
+  tv.drag = null;
+  setSideViewTargetElevation(tv, 0);
+  const img = $("#sideViewImg");
+  if (img) img.style.transform = "translate(0px, 0px)";
+  tv.imageShift = { x: 0, y: 0 };
+  updateSideViewReadout();
+  if (S.saveTimer) {
+    clearTimeout(S.saveTimer);
+    S.saveTimer = null;
+  }
+  const savePromise = saveNow(false);
+  S.panSavePromise = savePromise;
+  try { await savePromise; } finally {
+    if (S.panSavePromise === savePromise) S.panSavePromise = null;
+  }
+  if (S.sideView === tv) await loadSideViewImage();
+}
+
 function openModal(title, html) {
   $("#modalTitle").textContent = title;
   $("#modalBody").innerHTML = html;
@@ -2660,6 +2902,7 @@ function openModal(title, html) {
 function closeModal() {
   if (S.setupRequired) return;
   const tv = S.topView;
+  const sv = S.sideView;
   if (tv) {
     if (tv.drag) {
       tv.drag = null;
@@ -2667,10 +2910,17 @@ function closeModal() {
     }
     S.topView = null;
   }
+  if (sv) {
+    if (sv.drag) {
+      sv.drag = null;
+      saveSilently();
+    }
+    S.sideView = null;
+  }
   $("#modal").classList.add("hidden");
-  if (tv) {
+  if (tv || sv) {
     _saveChain.catch(() => {}).then(() => {
-      if (S.project && !S.topView) requestPreview("draft", false, true);
+      if (S.project && !S.topView && !S.sideView) requestPreview("draft", false, true);
     });
   }
 }
@@ -2746,6 +2996,7 @@ function bindEvents() {
   $("#btnSaveProject").onclick = saveProjectNow;
   $("#btnOpenProject").onclick = showProjects;
   $("#btnAdjustPosition").onclick = openTopView;
+  $("#btnAdjustHeight").onclick = openSideView;
   $("#btnRescan").onclick = () => scanProject();
   $("#btnBrowse").onclick = () => showDirBrowser($("#sourcePath").value);
   $("#sourcePath").addEventListener("keydown", e => { if (e.key === "Enter") scanProject(); });
