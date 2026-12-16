@@ -332,7 +332,7 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     allowed = {"canvas", "houseColor", "materials", "clips", "directions", "supersample",
                "building", "palette", "output", "warnings", "name", "sceneRotation", "rotationMode",
                    "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel",
-                   "hd2d", "hd2dOutlineWidth"}
+                   "hd2d", "hd2dOutlineWidth", "hd2dColorThreshold"}
     patch = {k: v for k, v in payload.items() if k in allowed}
     before_house = p.get("houseColor")
     p = deep_merge(p, patch)

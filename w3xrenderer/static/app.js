@@ -619,7 +619,7 @@ function updatePreviewCaption() {
     const note = $("#m3HouseNote");
     if (row) row.style.display = "none";
     if (note) note.style.display = "none";
-    ["#hd2dRow", "#hd2dWidthRow", "#hd2dNote"].forEach(id => {
+    ["#hd2dRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
       const el = $(id); if (el) el.style.display = "none";
     });
     return;
@@ -755,7 +755,7 @@ function syncRightPanel() {
    "#btnCenter",
    "#houseColor", "#houseColorHex", "#btnEditPalette", "#toggleNormal", "#toggleSpec",
    "#toggleEmissive", "#btnOpenChannels", "#directionsSelect", "#baseName", "#outputShadow", "#btnRenderAll",
-   "#toggleHd2d", "#hd2dOutlineWidth",
+   "#toggleHd2d", "#hd2dOutlineWidth", "#hd2dColorThreshold",
    "#btnExportPreview", "#btnRenderFrame", "#previewView"].forEach(id => setDisabled(id, disable));
   if (!p) return;
   const c = p.canvas || {};
@@ -783,12 +783,15 @@ function syncRightPanel() {
   if (m3Note) m3Note.style.display = m3 ? "" : "none";
   if (m3) $("#m3HouseChannel").value = p.m3HouseChannel || "A";
   const hd2dSupported = p.sourceKind === "vxl" || p.sourceKind === "vox";
-  ["#hd2dRow", "#hd2dWidthRow", "#hd2dNote"].forEach(id => {
+  ["#hd2dRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
     const el = $(id); if (el) el.style.display = hd2dSupported ? "" : "none";
   });
   if (hd2dSupported) {
     $("#toggleHd2d").checked = p.hd2d === true;
     $("#hd2dOutlineWidth").value = String(p.hd2dOutlineWidth || 1);
+    const threshold = p.hd2dColorThreshold ?? 64;
+    $("#hd2dColorThreshold").value = String(threshold);
+    $("#hd2dColorThresholdValue").textContent = String(threshold);
   }
   $("#toggleNormal").checked = p.materials?.normalMap !== false;
   $("#toggleSpec").checked = p.materials?.specMap !== false;
@@ -886,6 +889,7 @@ function buildPatch() {
         clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
         m3HouseChannel: p.m3HouseChannel || "A",
         hd2d: p.hd2d === true, hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
+        hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 64) || 0,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],
@@ -2864,6 +2868,12 @@ function bindEvents() {
   $("#hd2dOutlineWidth").addEventListener("change", e => {
     if (!S.project) return;
     S.project.hd2dOutlineWidth = Number(e.target.value) === 2 ? 2 : 1;
+    scheduleProjectSync();
+  });
+  $("#hd2dColorThreshold").addEventListener("input", e => {
+    if (!S.project) return;
+    S.project.hd2dColorThreshold = Number(e.target.value) || 0;
+    $("#hd2dColorThresholdValue").textContent = String(S.project.hd2dColorThreshold);
     scheduleProjectSync();
   });
   $("#btnEditPalette").addEventListener("click", () => setActiveTab("palette"));

@@ -1,10 +1,10 @@
 """HD-2D geometry rebuild for VXL/VOX sections.
 
-The source is a voxel color grid.  Thick regions are rebuilt as a continuous
-surface with a Dual Contouring style QEF vertex per active cell; thin features
-(run length <= 2 voxels in any axis) stay as original voxel geometry.  Per-face
-colors are sampled from the source voxel, and smooth normals are recomputed on
-the rebuilt surface.
+The source is a voxel color grid.  Regions are rebuilt as a continuous surface
+with a Dual Contouring style QEF vertex per active cell and Taubin-smoothed to
+remove staircase slopes; 1-voxel-thin features (run length <= 1 in any axis)
+stay as original voxel geometry.  Per-face colors are sampled from the source
+voxel, and smooth normals are recomputed on the rebuilt surface.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy as np
 from . import vxl as vxlsrc
 
 
-def build_color_map(sections: list[dict], palette, threshold: int = 20) -> np.ndarray:
+def build_color_map(sections: list[dict], palette, threshold: int = 64) -> np.ndarray:
     """Map near-identical palette shades to a dominant used color index.
 
     The project palette is left untouched; only the HD-2D mesh samples the
@@ -57,7 +57,7 @@ def apply_color_map(colors: np.ndarray, mapping: np.ndarray) -> np.ndarray:
 
 
 def _thin_mask(solid: np.ndarray) -> np.ndarray:
-    """Mark solid voxels whose run length in any axis is <= 2."""
+    """Mark solid voxels whose run length in any axis is <= 1."""
     xs, ys, zs = solid.shape
     rx = np.zeros_like(solid, dtype=np.uint8)
     ry = np.zeros_like(solid, dtype=np.uint8)
@@ -81,7 +81,7 @@ def _thin_mask(solid: np.ndarray) -> np.ndarray:
     for x in range(xs):
         for y in range(ys):
             mark_runs(solid[x, y, :], rz[x, y, :])
-    return solid & ((rx <= 2) | (ry <= 2) | (rz <= 2))
+    return solid & ((rx <= 1) | (ry <= 1) | (rz <= 1))
 
 
 def _qef_vertex(F: np.ndarray, i: int, j: int, k: int) -> np.ndarray:
@@ -137,6 +137,39 @@ def _qef_vertex(F: np.ndarray, i: int, j: int, k: int) -> np.ndarray:
     except np.linalg.LinAlgError:
         x = average
     return np.clip(x, (i, j, k), (i + 1, j + 1, k + 1))
+
+
+def _taubin_smooth(vertices: np.ndarray, quads: np.ndarray,
+                   iterations: int = 4, lam: float = 0.5, mu: float = -0.53) -> np.ndarray:
+    """Smooth the reconstructed surface without the shrinkage of plain Laplacian."""
+    if len(vertices) == 0 or len(quads) == 0:
+        return vertices
+    edges = []
+    for q in quads:
+        a, b, c, d = (int(q[0]), int(q[1]), int(q[2]), int(q[3]))
+        edges.extend(((min(a, b), max(a, b)), (min(b, c), max(b, c)),
+                      (min(c, d), max(c, d)), (min(d, a), max(d, a))))
+    pairs = np.unique(np.asarray(edges, dtype=np.int64), axis=0)
+    n = len(vertices)
+    counts = np.zeros(n, dtype=np.int64)
+    counts += np.bincount(pairs[:, 0], minlength=n)
+    counts += np.bincount(pairs[:, 1], minlength=n)
+
+    def step(points, factor):
+        sums = np.zeros_like(points)
+        np.add.at(sums, pairs[:, 0], points[pairs[:, 1]])
+        np.add.at(sums, pairs[:, 1], points[pairs[:, 0]])
+        out = points.copy()
+        valid = counts > 0
+        avg = sums[valid] / counts[valid, None]
+        out[valid] += factor * (avg - points[valid])
+        return out
+
+    out = vertices.astype(np.float64, copy=True)
+    for _ in range(max(0, int(iterations))):
+        out = step(out, lam)
+        out = step(out, mu)
+    return out
 
 
 def _rebuild_surface(colors: np.ndarray) -> dict:
@@ -230,6 +263,9 @@ def _rebuild_surface(colors: np.ndarray) -> dict:
                 )
 
     quads_arr = np.asarray(quads, dtype=np.int64) if quads else np.zeros((0, 4), dtype=np.int64)
+    # Remove staircase edges left by the voxel-sampled field; this is the
+    # difference between merely re-shading voxels and actually smoothing mesh.
+    vertices_f = _taubin_smooth(vertices_f, quads_arr, iterations=8)
     # Smooth vertex normals on the rebuilt surface.
     vertex_normals = np.zeros_like(vertices_f, dtype=np.float64)
     for q in quads_arr:

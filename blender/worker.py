@@ -970,7 +970,10 @@ class RenderWorker:
         self._set_vxl_palette(palette)
         color_map = None
         if self.hd2d:
-            color_map = hd2dsrc.build_color_map(vxl_data.get("sections", []), palette)
+            color_map = hd2dsrc.build_color_map(
+                vxl_data.get("sections", []), palette,
+                int(payload.get("hd2d_color_threshold", 64) or 0),
+            )
         scene = self.scene
         self.vxl_root = bpy.data.objects.new("VXLRoot", None)
         scene.collection.objects.link(self.vxl_root)
