@@ -118,6 +118,7 @@ FastAPI 本地服务（127.0.0.1）
 - VXL 材质是一张 256×1 的色盘图（最近邻采样），每个四边形的 UV 指向其色盘索引；不生成贴图文件也不走 OBJ 中转。
 - 每个 VXL section 建一个 mesh 对象并挂在 `VXLRoot` 下；HVA 矩阵在渲染时写到 `matrix_basis`，顶点仍保留 section MinBounds；HVA 的位移按 `hva_multiplier * section.Scale` 缩放。
 - 相机和灯光来自 `config/base_scenes.json`：陆军 VXL/VOX 使用 `vxl` 场景，飞行器 VXL/VOX 使用 `air` 场景（各自包含完整的灯光组、投影灯和相机，不再做“VXL 本体 + 飞行器影子灯”的混搭）。VXL 的 root 保留 Z 原点，X/Y 居中，便于与既有地板和方向系统复用。
+- 亮度：`vxl` 基准场景单独使用 `energyScale=9.6`（其余场景仍为 4.0），用于对齐 RA2Scripts/3ds Max 的 VXL 整体亮度；W3X/M3 及阴影二值判定不受影响。
 - 炮塔：载入 VXL 时自动查找同目录的 `<stem>tur.vxl`、对应 `.hva`，以及链接在炮塔上的 `<stem>barl.vxl` / `.hva`；没有 barl 就只渲染 tur，不报错。车身渲染只显示 body，不显示 turret/barl 及其影子；炮塔渲染只显示 turret+barl，不显示 body 及其影子。`turretMode` 明确区分 `vehicle`（RA2Scripts SHP_Turret 顺时针 +11.25°/帧）和 `building`（Turret_B 逆时针 -11.25°/帧），两者都以 ↑ 为第 0 帧。
 - 炮塔 SHP 帧：载具把炮塔合并进车身 SHP，固定顺序为 **车身正常帧（每方向可多帧）→ 32 向炮塔各 1 帧（含 barl）→ 车身影子 → 32 向炮塔影子**。炮塔固定 32 向，不随车身动作帧数变化。建筑炮塔仍单独输出 32 向炮塔动画。
 - VXL 的过程预览（draft）只渲染本体，不跑影子 pass；最终导出仍按 `includeShadows` 生成本体和影子。`assetType=air` 时，本体和影子都使用所选 `air` 场景；陆军本体和影子都使用其基准场景。

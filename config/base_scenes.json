@@ -148,6 +148,7 @@
     "vxl": {
       "label": "VXL 基准 · ra2 vxl scene",
       "source": "ra2 vxl  scene.max",
+      "energyScale": 9.6,
       "camera": {
         "direction": [
           0.0,

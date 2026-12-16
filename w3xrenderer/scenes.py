@@ -46,7 +46,7 @@ def get_scene(scene_id: str) -> dict:
     camera.update(scene.get("camera") or {})
     scene["camera"] = camera
     scene["id"] = sid
-    scene["energyScale"] = cfg.get("energyScale", 3.0)
+    scene["energyScale"] = scene.get("energyScale", cfg.get("energyScale", 3.0))
     scene["lightAngleDeg"] = cfg.get("lightAngleDeg", 2.0)
     scene["ambient"] = cfg.get("ambient", [0.0, 0.0, 0.0])
     scene["ambientStrength"] = cfg.get("ambientStrength", 0.0)
