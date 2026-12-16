@@ -698,6 +698,16 @@ def _custom_palette_parts(project: dict):
     return custom_house, custom_emissive
 
 
+def _uses_fixed_import_palette(project: dict) -> bool:
+    return bool(
+        (project.get("palette") or {}).get("fixed")
+        or project.get("turretFile")
+        or (project.get("sourceKind") == "m3"
+            and project.get("m3HasTurret")
+            and project.get("m3AutoSplitTurret"))
+    )
+
+
 def _palette_from_output_frames(project: dict, groups: list, out_root: Path):
     """Rebuild the SHP palette from the actual exported normal frames.
 
@@ -707,6 +717,8 @@ def _palette_from_output_frames(project: dict, groups: list, out_root: Path):
     reserved house/emissive ranges and every non-fixed palette's manual house
     override.
     """
+    if _uses_fixed_import_palette(project):
+        return None
     frames = []
     for group in groups:
         for frame in group.get("frames") or []:
@@ -749,7 +761,7 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     try:
         if p.get("palette", {}).get("fixed") or p.get("turretFile"):
-            raise ValueError("带炮塔单位色盘锁定，不支持从渲染图取自定义色盘")
+            raise ValueError("带炮塔单位使用固定导入色盘，不支持从渲染图取自定义色盘")
         asset = p.get("assetType")
         clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
         if asset != "building" and clip is None:
@@ -1257,8 +1269,9 @@ def _run_render_job(job: dict, project: dict):
             _render_turret_job(job, project, out_root, manifest, groups, None)
         if job["cancel"].is_set() or job["status"] == "cancelled":
             return
-        _palette_from_output_frames(project, groups, out_root)
-        save_project(project)
+        if not _uses_fixed_import_palette(project):
+            _palette_from_output_frames(project, groups, out_root)
+            save_project(project)
         palette_path = out_root / "palette.pal"
         pal.write_pal(palette_path, _load_palette_colors(project))
         shp_files = []
