@@ -951,6 +951,50 @@ class RenderWorker:
         self.vxl_material = mat
         return mat
 
+    def _make_normal_material(self):
+        """Camera-space normal pass material (RGB = normal * 0.5 + 0.5)."""
+        mat = bpy.data.materials.new("VXL_NormalPassMaterial")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        for node in list(nt.nodes):
+            nt.nodes.remove(node)
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        emit = nt.nodes.new("ShaderNodeEmission")
+        geo = nt.nodes.new("ShaderNodeNewGeometry")
+        transform = nt.nodes.new("ShaderNodeVectorTransform")
+        transform.vector_type = "NORMAL"
+        transform.convert_from = "WORLD"
+        transform.convert_to = "CAMERA"
+        mul = nt.nodes.new("ShaderNodeVectorMath")
+        mul.operation = "MULTIPLY"
+        mul.inputs[1].default_value = (0.5, 0.5, 0.5)
+        add = nt.nodes.new("ShaderNodeVectorMath")
+        add.operation = "ADD"
+        add.inputs[1].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(geo.outputs["Normal"], transform.inputs["Vector"])
+        nt.links.new(transform.outputs["Vector"], mul.inputs[0])
+        nt.links.new(mul.outputs["Vector"], add.inputs[0])
+        nt.links.new(add.outputs["Vector"], emit.inputs["Color"])
+        nt.links.new(emit.outputs[0], out.inputs["Surface"])
+        return mat
+
+    def _make_albedo_material(self):
+        """Unlit palette colour pass used by the screen-space surface shader."""
+        mat = bpy.data.materials.new("VXL_AlbedoPassMaterial")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        for node in list(nt.nodes):
+            nt.nodes.remove(node)
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        emit = nt.nodes.new("ShaderNodeEmission")
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = self.vxl_palette_image
+        tex.interpolation = "Closest"
+        tex.extension = "EXTEND"
+        nt.links.new(tex.outputs["Color"], emit.inputs["Color"])
+        nt.links.new(emit.outputs[0], out.inputs["Surface"])
+        return mat
+
     def _load_vxl(self, payload: dict, t0: float):
         from w3xrenderer import vxl as vxlsrc
         from w3xrenderer import hd2d as hd2dsrc
@@ -2015,6 +2059,14 @@ class RenderWorker:
         floor_obj = None
         floor_mesh = None
         floor_mat = None
+        normal_pass = bool(payload.get("normal_pass", False))
+        albedo_pass = bool(payload.get("albedo_pass", False))
+        normal_mat = None
+        normal_saved_materials = []
+        normal_saved_view = None
+        albedo_mat = None
+        albedo_saved_materials = []
+        albedo_saved_view = None
         if kind == "shadow":
             ground_z = self.min_z
             bpy.context.view_layer.update()
@@ -2045,11 +2097,60 @@ class RenderWorker:
             if self.asset_type != "air":
                 floor_obj, floor_mesh, floor_mat = self._make_floor_occluder(0.0)
 
+        if normal_pass and kind != "shadow":
+            normal_mat = self._make_normal_material()
+            for rec in self.objects:
+                obj = rec["obj"]
+                normal_saved_materials.append((obj, list(obj.data.materials)))
+                obj.data.materials.clear()
+                obj.data.materials.append(normal_mat)
+            normal_saved_view = scene.view_settings.view_transform
+            try:
+                scene.view_settings.view_transform = "Raw"
+            except Exception:
+                pass
+        elif albedo_pass and kind != "shadow":
+            albedo_mat = self._make_albedo_material()
+            for rec in self.objects:
+                obj = rec["obj"]
+                albedo_saved_materials.append((obj, list(obj.data.materials)))
+                obj.data.materials.clear()
+                obj.data.materials.append(albedo_mat)
+            albedo_saved_view = scene.view_settings.view_transform
+            try:
+                scene.view_settings.view_transform = "Standard"
+            except Exception:
+                pass
+
         scene.render.filepath = str(out)
         t0 = time.time()
         try:
             bpy.ops.render.render(write_still=True)
         finally:
+            if normal_saved_materials:
+                for obj, materials in normal_saved_materials:
+                    obj.data.materials.clear()
+                    for material in materials:
+                        obj.data.materials.append(material)
+            if normal_saved_view is not None:
+                try:
+                    scene.view_settings.view_transform = normal_saved_view
+                except Exception:
+                    pass
+            if normal_mat is not None:
+                bpy.data.materials.remove(normal_mat)
+            if albedo_saved_materials:
+                for obj, materials in albedo_saved_materials:
+                    obj.data.materials.clear()
+                    for material in materials:
+                        obj.data.materials.append(material)
+            if albedo_saved_view is not None:
+                try:
+                    scene.view_settings.view_transform = albedo_saved_view
+                except Exception:
+                    pass
+            if albedo_mat is not None:
+                bpy.data.materials.remove(albedo_mat)
             if shadow_saved is not None:
                 for obj, hidden in shadow_saved["objects"]:
                     obj.hide_render = hidden

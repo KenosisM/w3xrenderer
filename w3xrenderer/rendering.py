@@ -40,7 +40,19 @@ def _hd2d_mode(project) -> str:
 
 def _hd2d_post_style(project) -> str:
     style = project.get("hd2dPostStyle")
-    return style if style in ("bil9_50_detail", "detail_enhance", "detail_contrast") else "bil9_50_detail"
+    return style if style in ("bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface") else "bil9_50_detail"
+
+
+def _normal_post_style(project) -> bool:
+    return _hd2d_mode(project) == "post" and _hd2d_post_style(project) == "normal_surface"
+
+
+def _render_aux_pass(worker, payload: dict, output, flag: str) -> None:
+    aux = dict(payload)
+    aux[flag] = True
+    aux["kind"] = "body"
+    aux["output"] = str(output)
+    worker.call("render", aux, timeout=600)
 
 
 # ---------------------------------------------------------------------------
@@ -452,7 +464,20 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
     payload["draft"] = bool(draft)
     result = worker.call("render", payload, timeout=600)
     if _hd2d_mode(project) == "post" and kind == "body" and apply_outline:
-        apply_hd2d_postprocess(output, _hd2d_post_style(project))
+        normal_path = None
+        albedo_path = None
+        if _normal_post_style(project):
+            normal_path = Path(output).with_name(Path(output).stem + ".normal.png")
+            _render_aux_pass(worker, payload, normal_path, "normal_pass")
+            albedo_path = Path(output).with_name(Path(output).stem + ".albedo.png")
+            _render_aux_pass(worker, payload, albedo_path, "albedo_pass")
+        apply_hd2d_postprocess(output, _hd2d_post_style(project), normal_path, albedo_path)
+        for aux_path in (normal_path, albedo_path):
+            if aux_path is not None:
+                try:
+                    aux_path.unlink()
+                except OSError:
+                    pass
     if _hd2d_enabled(project) and kind == "body" and apply_outline:
         apply_hd2d_outline(
             output, project.get("palette", {}).get("colors") or [],
@@ -493,7 +518,20 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     shadow["draft"] = bool(draft)
     result = worker.call("render_pair", {"body": body, "shadow": shadow}, timeout=600)
     if _hd2d_mode(project) == "post" and apply_outline:
-        apply_hd2d_postprocess(body_output, _hd2d_post_style(project))
+        normal_path = None
+        albedo_path = None
+        if _normal_post_style(project):
+            normal_path = Path(body_output).with_name(Path(body_output).stem + ".normal.png")
+            _render_aux_pass(worker, body, normal_path, "normal_pass")
+            albedo_path = Path(body_output).with_name(Path(body_output).stem + ".albedo.png")
+            _render_aux_pass(worker, body, albedo_path, "albedo_pass")
+        apply_hd2d_postprocess(body_output, _hd2d_post_style(project), normal_path, albedo_path)
+        for aux_path in (normal_path, albedo_path):
+            if aux_path is not None:
+                try:
+                    aux_path.unlink()
+                except OSError:
+                    pass
     if _hd2d_enabled(project) and apply_outline:
         apply_hd2d_outline(
             body_output, project.get("palette", {}).get("colors") or [],

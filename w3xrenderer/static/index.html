@@ -150,6 +150,7 @@
           <option value="bil9_50_detail">双边平滑 + 细节增强</option>
           <option value="detail_enhance">仅细节增强</option>
           <option value="detail_contrast">细节增强 + 对比度</option>
+          <option value="normal_surface">法线感知表面平滑（实验）</option>
         </select>
       </div>
       <div class="form-row" id="hd2dWidthRow" style="display:none">
@@ -164,7 +165,7 @@
         <input id="hd2dColorThreshold" type="range" min="0" max="160" step="4" value="128" style="flex:1">
         <span id="hd2dColorThresholdValue" class="small muted" style="min-width:2.2em;text-align:right">128</span>
       </div>
-      <div class="panel-note" id="hd2dNote" style="display:none">推荐“经典网格 + 2D 后处理”：保留经典几何，在成片上做边缘保持平滑/细节增强，再描边与 4× 抗锯齿；可选三种后处理。“网格重建”是实验模式，会重建 Smooth-Voxels 几何并使用颜色归一。关闭后完全回到经典渲染。</div>
+      <div class="panel-note" id="hd2dNote" style="display:none">推荐“经典网格 + 2D 后处理”：保留经典几何，在成片上做边缘保持平滑/细节增强或法线感知表面，再描边与 4× 抗锯齿。“法线感知表面”是实验项，会额外渲染法线和反照率，并用预览主光重算表面明暗。“网格重建”也是实验模式。关闭后完全回到经典渲染。</div>
       <hr>
       <div class="panel-title">材质</div>
       <label class="check block"><input type="checkbox" id="toggleNormal" checked> 凹凸 / NormalMap</label>

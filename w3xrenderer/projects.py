@@ -736,7 +736,7 @@ def normalize_project(project: dict) -> dict:
         threshold = int(project.get("hd2dColorThreshold", 128) or 0)
         project["hd2dColorThreshold"] = max(0, min(160, threshold))
         project["hd2dMode"] = project.get("hd2dMode") if project.get("hd2dMode") in ("post", "mesh") else "post"
-        project["hd2dPostStyle"] = project.get("hd2dPostStyle") if project.get("hd2dPostStyle") in ("bil9_50_detail", "detail_enhance", "detail_contrast") else "bil9_50_detail"
+        project["hd2dPostStyle"] = project.get("hd2dPostStyle") if project.get("hd2dPostStyle") in ("bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface") else "bil9_50_detail"
     else:
         project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
     if project.get("sourceKind") == "m3":

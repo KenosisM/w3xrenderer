@@ -789,7 +789,7 @@ function syncRightPanel() {
     $("#toggleHd2d").checked = p.hd2d === true;
     const hd2dMode = p.hd2dMode === "mesh" ? "mesh" : "post";
     $("#hd2dMode").value = hd2dMode;
-    $("#hd2dPostStyle").value = ["bil9_50_detail", "detail_enhance", "detail_contrast"].includes(p.hd2dPostStyle)
+    $("#hd2dPostStyle").value = ["bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface"].includes(p.hd2dPostStyle)
       ? p.hd2dPostStyle : "bil9_50_detail";
     $("#hd2dOutlineWidth").value = String(p.hd2dOutlineWidth || 1);
     const threshold = p.hd2dColorThreshold ?? 128;
@@ -896,7 +896,7 @@ function buildPatch() {
         clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
         m3HouseChannel: p.m3HouseChannel || "A",
         hd2d: p.hd2d === true, hd2dMode: p.hd2dMode === "mesh" ? "mesh" : "post",
-        hd2dPostStyle: ["bil9_50_detail", "detail_enhance", "detail_contrast"].includes(p.hd2dPostStyle)
+        hd2dPostStyle: ["bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface"].includes(p.hd2dPostStyle)
           ? p.hd2dPostStyle : "bil9_50_detail",
         hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
         hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
@@ -2886,7 +2886,7 @@ function bindEvents() {
   });
   $("#hd2dPostStyle").addEventListener("change", e => {
     if (!S.project) return;
-    S.project.hd2dPostStyle = ["bil9_50_detail", "detail_enhance", "detail_contrast"].includes(e.target.value)
+    S.project.hd2dPostStyle = ["bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface"].includes(e.target.value)
       ? e.target.value : "bil9_50_detail";
     scheduleProjectSync();
   });
