@@ -175,6 +175,7 @@ FastAPI 本地服务（127.0.0.1）
 
 ```
 config/app.json              随包默认值：内置工具相对路径、端口、数据/输出根默认值、渲染默认值
+config/i18n.ini             界面文本：每行一个稳定 ID，分 [en-US] / [zh-CN] 两段
 config/user.json             机器设置：首次启动向导/设置页写入的 Blender、工具、数据目录、输出目录路径
 config/action_mapping.json   动作映射规则（设置页编辑）
 cache/work/<asset-hash>/     MakeSKN 工作副本（永不写源目录）

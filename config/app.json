@@ -9,6 +9,7 @@
   "vxl_palette": "",
   "data_root": "data",
   "output_root": "output",
+  "language": "en-US",
   "server": {
     "host": "127.0.0.1",
     "port": 17650

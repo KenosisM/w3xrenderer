@@ -16,6 +16,7 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 - 环境：Python 3.13，FastAPI / uvicorn / Pillow / numpy（见 `requirements.txt`）。
 - 外部工具：Blender 5.3.0 需要用户指定；MakeSKN、ImageShaper、M3→GLB 转换器和 C&C 将军 W3D→W3X 转换工具已随包内置在 `bin/` 下（W3D 转换使用随包内置的 OpenSAGE Blender 插件，LGPL-3.0）。这些工具的路径都在“设置”页维护。
 - 设置页可调“并行渲染进程”（1–8，默认 2）。每个进程是独立 Blender EEVEE，仍走 GPU；导出时不同帧分给多个进程同时渲染。单帧预览仍由一个进程完成，不会因为并行数变快。
+- 设置页有界面语言选择（English / 中文，默认 English）。界面文本放在 `config/i18n.ini` 的 `[en-US]` / `[zh-CN]` 段；修改语言后页面会重载。
 - 首次启动会自动弹出设置窗口，要求填写 Blender 路径并确认内置 ImageShaper / MakeSKN / M3 转换器路径、数据目录和输出目录；保存后写入 `config/user.json`，以后可在“设置”页修改。清空该文件可重新触发初次设置。
 - SC2 贴图目录可选；留空时从模型目录向上查找 `Textures` 文件夹。设置了路径则优先使用该目录。
 - 数据目录默认是程序目录下的 `data`（工作副本、缓存、工程）；输出目录默认是程序目录下的 `output`，SHP、INI、PNG 和 manifest 都写到那里。两者可在设置页或初次设置里改。

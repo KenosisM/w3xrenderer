@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from . import palette as pal
+from . import i18n
 from . import preview_cache
 from . import rendering
 from . import scenes as scene_presets
@@ -140,8 +141,19 @@ def api_settings():
         "baseSceneDefaults": scene_presets.defaults_by_asset(),
         "defaults": cfg.get("defaults", {}),
         "render": cfg.get("render", {}),
+        "language": i18n.current_language(),
+        "languages": i18n.languages(),
         "paths": {**raw_paths, "resolved": resolved_paths},
         "setupComplete": bool(cfg.get("setupComplete", False)),
+    }
+
+
+@app.get("/api/i18n")
+def api_i18n():
+    return {
+        "language": i18n.current_language(),
+        "languages": i18n.languages(),
+        "entries": i18n.entries(),
     }
 
 
@@ -163,6 +175,10 @@ def api_settings_paths(payload: dict = Body(...)):
     vxl_palette = value_of("vxl_palette", "VXL 色盘文件", required=False)
     data_dir = value_of("data_root", "数据目录", required=False) or "data"
     output_dir = value_of("output_root", "输出目录", required=False) or "output"
+    old_language = i18n.current_language()
+    language = str(payload.get("language") or old_language).strip()
+    if language not in i18n.SUPPORTED:
+        language = old_language
     try:
         parallel_workers = int(payload.get("parallel_workers", 2))
     except (TypeError, ValueError):
@@ -218,6 +234,7 @@ def api_settings_paths(payload: dict = Body(...)):
             "data_root": data_dir,
             "output_root": output_dir,
             "render": {"parallel_workers": parallel_workers},
+            "language": language,
             "setupComplete": True,
         })
     except OSError as exc:
@@ -229,7 +246,11 @@ def api_settings_paths(payload: dict = Body(...)):
         preview_cache.cancel_all()
     if data_root_changed or blender_changed or old_workers != parallel_workers:
         rendering.close_all_workers()
-    return {"ok": True, "settings": api_settings(), "dataRootChanged": data_root_changed}
+    return {
+        "ok": True, "settings": api_settings(),
+        "dataRootChanged": data_root_changed,
+        "languageChanged": old_language != language,
+    }
 
 
 @app.put("/api/settings/mapping")

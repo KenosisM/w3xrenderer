@@ -150,7 +150,236 @@ const S = {
     zoom: 1,
   },
   paletteSelected: 16,
+  i18n: {
+    language: "en-US", exact: Object.create(null), patterns: [], phrases: [],
+    applying: false, observer: null,
+  },
 };
+
+// ---------------------------------------------------------------------------
+// i18n: all displayed UI text comes from config/i18n.ini
+// ---------------------------------------------------------------------------
+const I18N_PLACEHOLDER = /\$\{[^{}]*\}|\{[^{}]*\}|%\([^)]+\)[sdifr]|%[sdifr]/g;
+const I18N_CJK = /[\u4e00-\u9fff]/;
+
+function i18nEscapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function i18nTokenKey(token, counters) {
+  if (token.startsWith("${")) return "js:" + token.slice(2, -1);
+  if (token.startsWith("{")) return "py:" + token.slice(1, -1);
+  if (token.startsWith("%(")) return "pn:" + token.slice(2, -1);
+  const m = token.match(/^%([sdifr])$/);
+  if (m) {
+    const k = "pf:" + m[1];
+    const index = counters[k] || 0;
+    counters[k] = index + 1;
+    return k + ":" + index;
+  }
+  return token;
+}
+
+function i18nTokenCapture(token) {
+  if (/^%[di]$/.test(token)) return "-?\\d+";
+  if (token === "%f") return "-?\\d+(?:\\.\\d+)?";
+  return ".*?";
+}
+
+function i18nCompilePattern(source, target) {
+  let anchored = "^";
+  let loose = "";
+  let last = 0;
+  let group = 0;
+  let literalLength = 0;
+  const counters = {};
+  const keyToGroups = Object.create(null);
+  for (const match of source.matchAll(I18N_PLACEHOLDER)) {
+    const literal = i18nEscapeRegex(source.slice(last, match.index));
+    literalLength += source.slice(last, match.index).length;
+    anchored += literal;
+    loose += literal;
+    const token = match[0];
+    const key = i18nTokenKey(token, counters);
+    const capture = i18nTokenCapture(token);
+    anchored += "(" + capture + ")";
+    loose += "(" + capture + ")";
+    group += 1;
+    (keyToGroups[key] = keyToGroups[key] || []).push(group);
+    last = match.index + token.length;
+  }
+  anchored += i18nEscapeRegex(source.slice(last)) + "$";
+  loose += i18nEscapeRegex(source.slice(last));
+  literalLength += source.slice(last).length;
+
+  const targetCounters = {};
+  const targetGroups = Object.create(null);
+  let output = "";
+  let tlast = 0;
+  for (const match of target.matchAll(I18N_PLACEHOLDER)) {
+    output += target.slice(tlast, match.index);
+    const token = match[0];
+    const key = i18nTokenKey(token, targetCounters);
+    const used = (targetGroups[key] = targetGroups[key] || 0);
+    const groups = keyToGroups[key] || [];
+    if (groups.length) {
+      output += "${__I18N_G" + groups[Math.min(used, groups.length - 1)] + "__}";
+      targetGroups[key] = used + 1;
+    } else {
+      output += token;
+    }
+    tlast = match.index + token.length;
+  }
+  output += target.slice(tlast);
+  return {
+    source, target: output,
+    anchored: new RegExp(anchored),
+    loose: literalLength >= 8 ? new RegExp(loose) : null,
+  };
+}
+
+function i18nBuild(entries) {
+  const exact = Object.create(null);
+  const patterns = [];
+  const phrases = [];
+  for (const entry of entries || []) {
+    const source = String(entry.source ?? "");
+    const rawTarget = String(entry.target ?? "");
+    let target = rawTarget === "" ? source : rawTarget;
+    if (source.endsWith("：") && target.endsWith(":")) target += " ";
+    if (!source || source === target) continue;
+    const hasPlaceholder = new RegExp(I18N_PLACEHOLDER.source).test(source);
+    exact[source] = target;
+    if (hasPlaceholder) {
+      patterns.push(i18nCompilePattern(source, target));
+    } else {
+      phrases.push([source, target]);
+    }
+  }
+  patterns.sort((a, b) => b.source.length - a.source.length);
+  phrases.sort((a, b) => b[0].length - a[0].length);
+  return { exact, patterns, phrases };
+}
+
+function i18nApplyCaptures(text, match) {
+  return text.replace(/\$\{__I18N_G(\d+)__\}/g, (_, index) => {
+    const value = match[Number(index)] ?? "";
+    return S.i18n.depth > 0 ? i18nTranslate(value, S.i18n.depth - 1) : value;
+  });
+}
+
+function i18nTranslate(text, depth = 3) {
+  if (!text || S.i18n.language !== "en-US" || !I18N_CJK.test(text)) return text;
+  const exact = S.i18n.exact[text];
+  if (exact !== undefined) return exact;
+
+  for (const pattern of S.i18n.patterns) {
+    const match = pattern.anchored.exec(text);
+    if (match) {
+      const previous = S.i18n.depth;
+      S.i18n.depth = depth;
+      try {
+        return i18nApplyCaptures(pattern.target, match);
+      } finally {
+        S.i18n.depth = previous;
+      }
+    }
+  }
+
+  let output = text;
+  for (const pattern of S.i18n.patterns) {
+    if (!pattern.loose || !pattern.loose.test(output)) continue;
+    const previous = S.i18n.depth;
+    S.i18n.depth = depth;
+    try {
+      output = output.replace(pattern.loose, (match, ...groups) =>
+        i18nApplyCaptures(pattern.target, [match, ...groups]));
+    } finally {
+      S.i18n.depth = previous;
+    }
+  }
+  for (const [source, target] of S.i18n.phrases) {
+    if (output.includes(source)) output = output.split(source).join(target);
+  }
+  if (output !== text && depth > 0 && I18N_CJK.test(output)) {
+    return i18nTranslate(output, depth - 1);
+  }
+  return output;
+}
+
+const I18N_ATTRS = ["placeholder", "title", "aria-label", "alt"];
+const I18N_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE", "PRE"]);
+
+function i18nTranslateTextNode(node) {
+  const raw = node.nodeValue || "";
+  const trimmed = raw.trim();
+  if (!trimmed || !I18N_CJK.test(trimmed)) return;
+  const translated = i18nTranslate(trimmed);
+  if (translated === trimmed) return;
+  const start = raw.indexOf(trimmed);
+  node.nodeValue = raw.slice(0, start) + translated + raw.slice(start + trimmed.length);
+}
+
+function i18nApplyToDom() {
+  if (S.i18n.language !== "en-US" || S.i18n.applying || !document.body) return;
+  S.i18n.applying = true;
+  try {
+    if (document.title) document.title = i18nTranslate(document.title);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        let parent = node.parentElement;
+        while (parent) {
+          if (I18N_SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+          parent = parent.parentElement;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) i18nTranslateTextNode(node);
+    for (const el of document.body.querySelectorAll("[placeholder],[title],[aria-label],[alt]")) {
+      for (const attr of I18N_ATTRS) {
+        const value = el.getAttribute(attr);
+        if (!value || !I18N_CJK.test(value)) continue;
+        const translated = i18nTranslate(value.trim());
+        if (translated !== value.trim()) el.setAttribute(attr, translated);
+      }
+    }
+    document.documentElement.lang = "en";
+  } finally {
+    S.i18n.applying = false;
+  }
+}
+
+function i18nStartObserver() {
+  if (S.i18n.observer || S.i18n.language !== "en-US" || !document.body) return;
+  S.i18n.observer = new MutationObserver(() => i18nApplyToDom());
+  S.i18n.observer.observe(document.body, {
+    subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: I18N_ATTRS,
+  });
+}
+
+async function loadI18n() {
+  try {
+    const data = await api("/api/i18n");
+    S.i18n.language = data.language || "en-US";
+    const built = i18nBuild(data.entries || []);
+    S.i18n.exact = built.exact;
+    S.i18n.patterns = built.patterns;
+    S.i18n.phrases = built.phrases;
+    S.i18n.depth = 0;
+    if (S.i18n.language === "en-US") {
+      i18nApplyToDom();
+      i18nStartObserver();
+    } else {
+      document.documentElement.lang = "zh-CN";
+    }
+  } catch (e) {
+    // Chinese source text remains as the offline fallback.
+  }
+}
 
 // ---------------------------------------------------------------------------
 // utility / API
@@ -2278,6 +2507,7 @@ function pathsFormHtml(prefix, settings) {
   const paths = settings?.paths || {};
   const resolved = paths.resolved || {};
   const parallelWorkers = Number(settings?.render?.parallel_workers || 2);
+  const language = settings?.language || "en-US";
   const field = (id, label, value, placeholder, hint) => `
     <div class="form-row">
       <label for="${prefix}${id}">${label}</label>
@@ -2300,6 +2530,13 @@ function pathsFormHtml(prefix, settings) {
       </select>
     </div>
     <div class="panel-note">多个 Blender 进程同时用 GPU 渲染不同帧；1 = 关闭并行。默认 2。单帧预览不会因这个设置变快，导出帧序列会并行。</div>
+    <div class="form-row">
+      <label for="${prefix}Language">${language === "zh-CN" ? "Language" : "切换语言"}</label>
+      <select id="${prefix}Language" class="text" style="flex:1;min-width:160px">
+        <option value="en-US" ${language === "en-US" ? "selected" : ""}>English</option>
+        <option value="zh-CN" ${language === "zh-CN" ? "selected" : ""}>中文</option>
+      </select>
+    </div>
     <div class="panel-note">ImageShaper、MakeSKN 和 M3 转换器已随包内置；相对路径按程序目录解析。Blender 必须指向已有的 blender.exe。</div>`;
 }
 
@@ -2315,6 +2552,7 @@ function collectPathsForm(prefix) {
     data_root: val("DataRoot") || "data",
     output_root: val("OutputRoot") || "output",
     parallel_workers: Number(val("ParallelWorkers") || 2),
+    language: val("Language") || "en-US",
   };
 }
 
@@ -2330,6 +2568,11 @@ async function savePathSettings(prefix, { firstRun = false } = {}) {
   try {
     const res = await api("/api/settings/paths", "PUT", payload);
     S.settings = res.settings || S.settings;
+    if (res.languageChanged) {
+      if (status) status.textContent = "已保存；正在切换界面语言…";
+      setTimeout(() => location.reload(), 500);
+      return true;
+    }
     if (firstRun) {
       S.setupRequired = false;
       const closeBtn = $("#modalClose");
@@ -3536,6 +3779,7 @@ function bindPaintPointerEvents() {
 // init
 // ---------------------------------------------------------------------------
 async function init() {
+  await loadI18n();
   bindEvents();
   applyPreviewBackground();
   $("#optCenter").checked = !!S.showCenter;
