@@ -444,7 +444,8 @@ async function setProject(p) {
   $("#optShadow").checked = S.includeShadow;
   $("#optHouse").checked = true;
   $("#optGrid").checked = false;
-  const hasTurret = !!(p.turretFile && p.sourceKind === "vxl");
+  const hasTurret = (p.sourceKind === "vxl" && !!p.turretFile) ||
+    (p.sourceKind === "m3" && !!p.m3HasTurret && p.m3AutoSplitTurret !== false);
   $("#previewPartLabel").classList.toggle("hidden", !hasTurret);
   $("#previewPart").classList.toggle("hidden", !hasTurret);
   $("#previewPart").value = S.previewPart;
@@ -780,11 +781,17 @@ function syncRightPanel() {
    "#toggleHd2d", "#hd2dMode", "#hd2dPostStyle", "#hd2dOutlineWidth", "#hd2dColorThreshold",
    "#btnExportPreview", "#btnRenderFrame", "#previewView"].forEach(id => setDisabled(id, disable));
   if (!p) return;
-  const hasTurret = !!(p.turretFile && p.sourceKind === "vxl");
+  const vxlTurret = p.sourceKind === "vxl" && !!p.turretFile;
+  const m3Turret = p.sourceKind === "m3" && !!p.m3HasTurret;
+  const m3Auto = p.m3AutoSplitTurret !== false;
+  const hasTurret = vxlTurret || (m3Turret && m3Auto);
   const fixedPalette = !!(p.palette && p.palette.fixed);
   $("#turretModeRow").classList.toggle("hidden", !hasTurret);
   $("#turretModeNote").classList.toggle("hidden", !hasTurret);
   $("#turretModeSelect").value = p.turretMode === "building" ? "building" : "vehicle";
+  $("#m3AutoSplitRow").classList.toggle("hidden", !m3Turret);
+  $("#m3AutoSplitNote").classList.toggle("hidden", !m3Turret);
+  $("#m3AutoSplitTurret").checked = m3Auto;
   setDisabled("#houseColor", fixedPalette);
   setDisabled("#houseColorHex", fixedPalette);
   const c = p.canvas || {};
@@ -931,6 +938,7 @@ function buildPatch() {
         hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
         hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
         turretMode: p.turretMode === "building" ? "building" : "vehicle",
+        m3AutoSplitTurret: p.m3AutoSplitTurret !== false,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],
@@ -3097,6 +3105,19 @@ function bindEvents() {
     S.directionIndex = 0;
     if (S.previewPart === "turret") rebuildPreviewDirections();
     saveNow();
+  });
+  $("#m3AutoSplitTurret").addEventListener("change", async e => {
+    if (!S.project) return;
+    try {
+      const res = await api(`/api/projects/${S.project.id}`, "PATCH", {
+        m3AutoSplitTurret: e.target.checked,
+      });
+      await setProject(res.project);
+      toast(e.target.checked ? "已启用 M3 炮塔自动拆分" : "已关闭 M3 炮塔自动拆分，按整体渲染");
+    } catch (err) {
+      toast("保存自动拆分设置失败：" + err.message, true, 7000);
+      e.target.checked = !e.target.checked;
+    }
   });
   $("#btnFit").addEventListener("click", () => {
     const f = $("#previewFrame"); f.classList.remove("actual"); f.classList.add("fit");

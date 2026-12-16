@@ -100,6 +100,7 @@ FastAPI 本地服务（127.0.0.1）
 
 - 源目录含 `.m3` 且没有 `.w3x` 时进入 M3 工程；多个 M3 通过“主容器”切换。
 - `m3-to-glb` 先转换为 GLB：每个 M3 动画在 GLB 中已是独立 animation，Blender 导入后创建对应 Action；工作台按 30 fps 把每个 Action 的时长换算成源帧数，左侧列表逐个列出。
+- M3 炮塔：默认按 `Turret` 骨链及其子骨的顶点权重自动拆分；`m3AutoSplitTurret` 可在输出设置关闭。开启时炮塔固定 32 向并与车身合并进同一 SHP，关闭时按整体渲染。开启自动拆分的 M3 也受引擎限制，使用固定导入色盘（unit 普通色 + 紫色 16–31）。
 - M3 片段不自动映射动作类型（`actionType` 为空）；名称像 `Stand` 的片段只作为待机、取色和默认预览来源。
 - 纹理目录优先取设置里的 `m3_texture_dir`；为空时从模型目录向上查找最近的 `Textures`。
 - Blender worker 对 GLB 走独立加载路径：使用 glTF 材质/骨架/Action，移除导入器生成的 NLA 轨道后按 clip 切 Action；影子 pass 使用 depsgraph 求值后的蒙皮几何，保证动画姿态正确。

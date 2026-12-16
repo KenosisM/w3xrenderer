@@ -271,6 +271,8 @@ def get_worker(project: dict) -> BlenderWorker:
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
                 "|" + project.get("turretFile", "") + "|" + project.get("turretHvaFile", "") +
                 "|" + project.get("barrelFile", "") + "|" + project.get("barrelHvaFile", "") +
+                "|" + str(project.get("m3AutoSplitTurret", True)) +
+                "|" + str(project.get("m3HasTurret", False)) +
                 "|" + ("hd2d" if project.get("hd2d") else "classic") +
                 "|" + str(project.get("hd2dMode", "post")) +
                 "|" + _hd2d_post_style(project) +
@@ -306,6 +308,9 @@ def get_worker(project: dict) -> BlenderWorker:
         }
         if source_kind == "m3":
             payload["glb_file"] = str(work_dir / project["glbFile"])
+            payload["m3_auto_split_turret"] = bool(
+                project.get("m3AutoSplitTurret", True) and project.get("m3HasTurret", False)
+            )
         elif source_kind in ("vxl", "vox"):
             if source_kind == "vox":
                 payload["vxl_file"] = str(work_dir / project["vxlFile"])

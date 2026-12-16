@@ -333,7 +333,7 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
                "building", "palette", "output", "warnings", "name", "sceneRotation", "rotationMode",
                    "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel",
                    "hd2d", "hd2dOutlineWidth", "hd2dColorThreshold", "hd2dMode", "hd2dPostStyle",
-                   "turretMode"}
+                   "turretMode", "m3AutoSplitTurret"}
     patch = {k: v for k, v in payload.items() if k in allowed}
     before_house = p.get("houseColor")
     p = deep_merge(p, patch)
@@ -870,12 +870,24 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
             for k in range(int(clip["outputFrames"])):
                 normal_plan.append((clip, di, k))
     include_shadow = bool(p.get("output", {}).get("includeShadows", True))
-    has_turret = bool(p.get("sourceKind") == "vxl" and p.get("turretFile"))
-    turret_clip = {
-        "uid": "turret::SHPTurret", "id": "Turret", "actionType": "", "frames": 1,
-        "sourceStart": 0, "sourceEnd": 0, "outputFrames": 1,
-        "directionCount": 32, "rotation": 0.0,
-    }
+    has_turret = bool(
+        (p.get("sourceKind") == "vxl" and p.get("turretFile"))
+        or (p.get("sourceKind") == "m3" and p.get("m3HasTurret")
+            and p.get("m3AutoSplitTurret", True))
+    )
+    if p.get("sourceKind") == "m3":
+        base_clip = idle_clip(p) or clips[0]
+        turret_clip = dict(base_clip)
+        turret_clip.update({
+            "uid": "turret::M3", "directionCount": 32, "outputFrames": 1,
+            "sourceStart": 0, "sourceEnd": 0, "rotation": 0.0,
+        })
+    else:
+        turret_clip = {
+            "uid": "turret::SHPTurret", "id": "Turret", "actionType": "", "frames": 1,
+            "sourceStart": 0, "sourceEnd": 0, "outputFrames": 1,
+            "directionCount": 32, "rotation": 0.0,
+        }
     total = len(normal_plan)
     if has_turret:
         total += 32

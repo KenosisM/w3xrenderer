@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import bpy
+import bmesh
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
@@ -313,6 +314,7 @@ class RenderWorker:
         self.m3_action_owners = []
         self.m3_house_nodes = []
         self.m3_root = None
+        self.m3_part_objects = {}
         self.vxl_sections = []
         self.vxl_root = None
         self.vxl_palette_image = None
@@ -342,6 +344,7 @@ class RenderWorker:
         self.m3_action_owners = []
         self.m3_house_nodes = []
         self.m3_root = None
+        self.m3_part_objects = {}
         self.vxl_sections = []
         self.vxl_root = None
         self.vxl_palette_image = None
@@ -809,6 +812,89 @@ class RenderWorker:
         scene.view_settings.exposure = 0.0
         scene.view_settings.gamma = 1.0
 
+    def _m3_turret_bone_names(self, armatures) -> set[str]:
+        names = set()
+        for arm in armatures:
+            bones = list(arm.data.bones)
+            roots = []
+            for bone in bones:
+                if "turret" not in bone.name.lower():
+                    continue
+                parent = bone.parent
+                top = True
+                while parent is not None:
+                    if "turret" in parent.name.lower():
+                        top = False
+                        break
+                    parent = parent.parent
+                if top:
+                    roots.append(bone)
+            def add(bone):
+                names.add(bone.name)
+                for child in bone.children:
+                    add(child)
+            for bone in roots:
+                add(bone)
+        return names
+
+    def _delete_mesh_vertices_except(self, mesh, keep: set[int]):
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        doomed = [v for v in bm.verts if v.index not in keep]
+        if doomed:
+            bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.update()
+
+    def _split_m3_turret_meshes(self, meshes, armatures, enabled: bool):
+        self.m3_part_objects = {"body": [], "turret": []}
+        if not enabled or not meshes:
+            self.m3_part_objects["body"] = list(meshes)
+            return meshes
+        turret_names = self._m3_turret_bone_names(armatures)
+        if not turret_names:
+            self.m3_part_objects["body"] = list(meshes)
+            return meshes
+        result = []
+        for obj in meshes:
+            groups = {vg.index for vg in obj.vertex_groups if vg.name in turret_names}
+            keep_turret = []
+            if groups:
+                for v in obj.data.vertices:
+                    weight = sum(g.weight for g in v.groups if g.group in groups)
+                    if weight > 0.5:
+                        keep_turret.append(v.index)
+            if not keep_turret:
+                self.m3_part_objects["body"].append(obj)
+                result.append(obj)
+                continue
+            if len(keep_turret) == len(obj.data.vertices):
+                self.m3_part_objects["turret"].append(obj)
+                result.append(obj)
+                continue
+            turret = obj.copy()
+            turret.data = obj.data.copy()
+            self.scene.collection.objects.link(turret)
+            turret.name = obj.name + "__turret"
+            self._delete_mesh_vertices_except(turret.data, set(keep_turret))
+            body_keep = set(range(len(obj.data.vertices))) - set(keep_turret)
+            self._delete_mesh_vertices_except(obj.data, body_keep)
+            self.m3_part_objects["body"].append(obj)
+            self.m3_part_objects["turret"].append(turret)
+            result.extend([obj, turret])
+        return result
+
+    def _set_m3_part(self, part: str = "body"):
+        for part_name, objects in getattr(self, "m3_part_objects", {}).items():
+            visible = (part_name == "body" and part == "body") or (
+                part_name == "turret" and part == "turret"
+            )
+            for obj in objects:
+                obj.hide_render = not visible
+        bpy.context.view_layer.update()
+
     def _load_glb(self, payload: dict, t0: float):
         self.source_kind = "m3"
         self.glb_file = Path(payload["glb_file"])
@@ -833,6 +919,12 @@ class RenderWorker:
         armatures = [o for o in model_objects if o.type == "ARMATURE"]
         if not meshes:
             raise RuntimeError("no renderable mesh in GLB: " + str(self.glb_file))
+        meshes = self._split_m3_turret_meshes(
+            meshes, armatures, bool(payload.get("m3_auto_split_turret")),
+        )
+        for mesh in meshes:
+            if mesh not in model_objects:
+                model_objects.append(mesh)
 
         self.m3_actions = {a.name: a for a in bpy.data.actions}
         owners = [
@@ -2162,6 +2254,7 @@ class RenderWorker:
                 self._apply_m3_action(str(animation["action"]), int(animation.get("frame", 0)))
             else:
                 self._reset_m3_pose()
+            self._set_m3_part(str(payload.get("vxl_part") or "body"))
         else:
             self._apply_materials(mat_map, toggles)
             if animation:

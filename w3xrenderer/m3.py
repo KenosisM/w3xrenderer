@@ -110,3 +110,43 @@ def read_glb_animations(path: Path) -> list[dict]:
             "seconds": max_time,
         })
     return animations
+
+
+def read_glb_turret_bones(path: Path) -> list[str]:
+    """Return bone/node names belonging to the topmost ``*turret*`` subtree."""
+    doc = _glb_json(Path(path))
+    nodes = doc.get("nodes") or []
+    children = {}
+    parent = {}
+    for i, node in enumerate(nodes):
+        for child in node.get("children") or []:
+            children.setdefault(i, []).append(int(child))
+            parent[int(child)] = i
+
+    def ancestors(i: int):
+        seen = set()
+        cur = parent.get(i)
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            yield cur
+            cur = parent.get(cur)
+
+    roots = []
+    for i, node in enumerate(nodes):
+        name = str(node.get("name") or "").lower()
+        if "turret" not in name:
+            continue
+        if any("turret" in str(nodes[a].get("name") or "").lower() for a in ancestors(i)):
+            continue
+        roots.append(i)
+    if not roots:
+        return []
+    selected = set()
+    stack = list(roots)
+    while stack:
+        i = stack.pop()
+        if i in selected:
+            continue
+        selected.add(i)
+        stack.extend(children.get(i) or [])
+    return sorted(str(nodes[i].get("name") or i) for i in selected)

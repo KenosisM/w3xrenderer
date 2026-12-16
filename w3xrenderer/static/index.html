@@ -200,6 +200,11 @@
         </select>
       </div>
       <div class="panel-note hidden" id="turretModeNote">炮塔帧固定 32 向各 1 帧；车身仍按动作/方向输出多帧。</div>
+      <div class="form-row hidden" id="m3AutoSplitRow">
+        <label>自动拆分炮塔</label>
+        <label class="check"><input type="checkbox" id="m3AutoSplitTurret" checked> 按骨骼权重拆分</label>
+      </div>
+      <div class="panel-note hidden" id="m3AutoSplitNote">M3 自动识别 Turret 骨链并拆出炮塔；关闭后按整体渲染，使用自定义色盘。</div>
       <div class="form-row">
         <label>基础名</label>
         <input id="baseName" class="text" type="text" spellcheck="false">

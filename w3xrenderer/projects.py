@@ -50,6 +50,19 @@ def _vxl_turret_sidecars(source_dir: Path, stem: str):
     return turret, turret_hva, barrel, barrel_hva
 
 
+def _configured_unit_palette() -> list[list[int]]:
+    cfg = load_app_config()
+    configured = str(cfg.get("vxl_palette") or "").strip()
+    if configured:
+        try:
+            path = resolve_config_path(configured)
+            if path.is_file():
+                return pal.read_pal(path)
+        except Exception:
+            pass
+    return pal.palette_empty()
+
+
 def _snap_rotation(value: float, mode: str) -> float:
     v = max(-360.0, min(360.0, float(value)))
     if mode == "snap45":
@@ -202,6 +215,8 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
     texture_dir = m3src.texture_dir_for(source_dir)
     m3src.convert_m3(primary_file, glb_path, texture_dir=texture_dir)
     animations = m3src.read_glb_animations(glb_path)
+    turret_bones = m3src.read_glb_turret_bones(glb_path)
+    has_turret = bool(turret_bones)
     containers = [
         {"id": f.stem, "file": f.name, "hierarchy": f.stem}
         for f in files
@@ -234,11 +249,14 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
             "m3Idle": is_idle,
         })
 
-    house = cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
+    house = pal.TURRET_HOUSE_COLOR if has_turret else cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
     if base_scene not in scene_ids():
         base_scene = default_scene_for(asset_type)
-    palette = pal.palette_empty()
-    pal.apply_house_ramp(palette, house)
+    if has_turret:
+        palette = pal.fixed_turret_palette(_configured_unit_palette())
+    else:
+        palette = pal.palette_empty()
+        pal.apply_house_ramp(palette, house)
     directions = int(cfg.get("defaults", {}).get("directions", {}).get(asset_type, 32))
     project = {
         "schemaVersion": 1,
@@ -270,6 +288,10 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "houseBlend": "add",
         "m3HouseBlendMigrated": True,
         "m3AutoFitCamera": True,
+        "m3HasTurret": has_turret,
+        "m3AutoSplitTurret": True,
+        "m3TurretBones": turret_bones,
+        "turretMode": "building" if asset_type == "building" else "vehicle",
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -282,6 +304,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
             "colors": palette,
             "houseBase": house,
             "extracted": False,
+            "fixed": has_turret,
         },
         "output": {"baseName": stem, "includeShadows": True},
         "warnings": [],
@@ -786,6 +809,31 @@ def normalize_project(project: dict) -> dict:
         if float(canvas.get("modelScale", 1.0) or 1.0) >= 8.0:
             canvas["modelScale"] = 1.0
         project["m3AutoFitCamera"] = True
+    if project.get("sourceKind") == "m3":
+        project["m3AutoSplitTurret"] = bool(project.get("m3AutoSplitTurret", True))
+        glb_rel = str(project.get("glbFile") or "")
+        turret_bones = []
+        if glb_rel:
+            try:
+                turret_bones = m3src.read_glb_turret_bones(Path(project["workDir"]) / glb_rel)
+            except Exception:
+                turret_bones = []
+        project["m3HasTurret"] = bool(turret_bones)
+        project["m3TurretBones"] = turret_bones
+        mode = project.get("turretMode")
+        if mode not in ("vehicle", "building"):
+            mode = "building" if project.get("assetType") == "building" else "vehicle"
+        project["turretMode"] = mode
+        if project["m3HasTurret"] and project["m3AutoSplitTurret"]:
+            house = pal.TURRET_HOUSE_COLOR
+            project["houseColor"] = house
+            fixed = pal.fixed_turret_palette(_configured_unit_palette())
+            project["palette"] = {
+                "colors": fixed, "houseBase": house,
+                "extracted": False, "fixed": True,
+            }
+        elif isinstance(project.get("palette"), dict):
+            project["palette"].pop("fixed", None)
     ignored = project.get("ignoredMeshes")
     if not isinstance(ignored, list):
         ignored = []
