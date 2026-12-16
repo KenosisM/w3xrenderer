@@ -403,6 +403,7 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
+        "vxlDefaultRotationMigrated": True,
         "rotationMode": cfg.get("defaults", {}).get("rotationMode", "free"),
         "materials": {"normalMap": True, "specMap": True, "emissive": True},
         "directions": directions,
@@ -539,6 +540,7 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
+        "vxlDefaultRotationMigrated": True,
         "rotationMode": cfg.get("defaults", {}).get("rotationMode", "free"),
         "materials": {"normalMap": True, "specMap": True, "emissive": True},
         "directions": directions,
@@ -765,6 +767,15 @@ def normalize_project(project: dict) -> dict:
     # scene rotation that starts at zero.
     project.pop("modelRotation", None)
     project["sceneRotation"] = _snap_rotation(project.get("sceneRotation", 0.0), mode)
+    if (project.get("sourceKind") in ("vxl", "vox")
+            and not project.get("vxlDefaultRotationMigrated")):
+        # Older VXL/VOX projects saved a 180° global offset as compensation for
+        # the old downward default.  The loader now bakes the correct default
+        # orientation, so remove that legacy compensation once.  A user can
+        # still set 180° again afterwards; the migration flag prevents repeat.
+        if abs((float(project.get("sceneRotation") or 0.0) % 360.0) - 180.0) < 1e-6:
+            project["sceneRotation"] = 0.0
+        project["vxlDefaultRotationMigrated"] = True
     ignored = project.get("ignoredMeshes")
     if not isinstance(ignored, list):
         ignored = []

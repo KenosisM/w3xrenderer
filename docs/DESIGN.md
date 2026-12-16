@@ -145,7 +145,7 @@ FastAPI 本地服务（127.0.0.1）
 - `mesh` 模式使用固定的轻度平滑（1 次 0.35 强度顶点平均）；`post` 模式提供上述三个可选后处理。暂不做手动硬边/细件标记。
 - 主视觉验收样本：`E:\westwood\workshop\bfrt.vxl`（另可用 `TITAN.vox`、`SCOUT（侦察机）.vox`、`deal2 baznd.vxl`、`狸猫tru.vxl` 做回归）。
 - BFRT 基准方向：界面显示 `19/32`，对应 API `directionIndex=18`（0 基）；后续平滑/渲染对比默认用该方向。
-- VXL / VOX 原始几何朝向为 ↓；装载时把模型根节点旋转 180°，使模型本体以及顶/侧视图默认朝 ↑。方向 0 还需要 VXL/VOX 的渲染 `yaw_offset` 再补 180°，这样相机视图和每个动作的 SHP 首帧才是 ↑；去掉这个相机偏移会回到 ↓。引擎方向字母约定不变：`N=↗`，SHP 首帧 ↑ 对应引擎的 `NW`，不要把 N 当首帧。
+- VXL / VOX 原始几何朝向为 ↓；装载时把模型根节点旋转 180°，使模型本体以及顶/侧视图默认朝 ↑。方向 0 还需要 VXL/VOX 的渲染 `yaw_offset` 再补 180°，这样相机视图和每个动作的 SHP 首帧才是 ↑；去掉这个相机偏移会回到 ↓。旧工程若因历史默认保存了 180° 全局朝向补偿，首次载入时迁移标志 `vxlDefaultRotationMigrated` 会把它归零一次；之后用户仍可手动设回 180°。引擎方向字母约定不变：`N=↗`，SHP 首帧 ↑ 对应引擎的 `NW`，不要把 N 当首帧。
 - 旧 BFRT 视觉保底（2026-12-16 修复前）：方向 19（API `directionIndex=18`）的经典渲染，截图保存于 `docs/assets/bfrt_baseline_classic_dir19.png`。修复后 BFRT（工程 `assetType=air`）按 `air` 场景、原始尺寸、无地面遮挡输出，当前样例为 `docs/assets/bfrt_air_classic_fixed_dir19.png`，需重新确认基准。HD-2D 默认关闭；开启时默认 `post`（三种后处理可选）。
 
 ---
