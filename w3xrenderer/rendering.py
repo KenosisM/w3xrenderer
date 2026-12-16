@@ -383,7 +383,7 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
     }
     margin = float(cfg.get("render", {}).get("margin", 1.12))
     ss = int(project.get("supersample", cfg.get("render", {}).get("supersample", 2)))
-    if _hd2d_enabled(project) and kind == "body":
+    if _hd2d_enabled(project) and _hd2d_mode(project) == "mesh" and kind == "body":
         ss = max(4, ss)
     if extra_canvas:
         canvas.update(extra_canvas)
@@ -621,7 +621,7 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
         )
     else:
         render_single_raw(project, mat, clip, direction_index, source_frame, "body", raw_body, damage_layer,
-                              supersample=((4 if _hd2d_enabled(project) else 1) if quality == "draft" else None),
+        supersample=((4 if _hd2d_enabled(project) and _hd2d_mode(project) == "mesh" else 1) if quality == "draft" else None),
                               draft=quality == "draft", house_color_on=house_on)
     canvas = project.get("canvas") or {}
     w = int(canvas.get("width", 512))
