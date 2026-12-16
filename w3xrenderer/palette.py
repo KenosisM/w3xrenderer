@@ -15,6 +15,7 @@ HOUSE_START = 16
 HOUSE_END = 31
 EMISSIVE_START = 240
 EMISSIVE_END = 255
+TURRET_HOUSE_COLOR = "#7B2FD1"
 
 NORMAL_SLOTS = list(range(1, 16)) + list(range(32, 240))  # 223 slots
 
@@ -68,6 +69,20 @@ def apply_house_ramp(palette: list[list[int]], hex_color: str,
         # Leave the emissive slots reserved until an emissive pass is wired in.
         for i in range(EMISSIVE_START, EMISSIVE_END + 1):
             palette[i] = [0, 0, 0]
+    return palette
+
+
+def fixed_turret_palette(base_palette: list[list[int]]) -> list[list[int]]:
+    """Unit palette with the fixed purple house ramp used by turret SHPs.
+
+    The game cannot take a synthesized custom palette for a unit whose turret
+    is baked into the body SHP, so turret units keep the unit palette's normal
+    colors and only replace 16-31 with the agreed purple family.
+    """
+    palette = [[int(v) for v in c[:3]] for c in (base_palette or [])[:256]]
+    if len(palette) < 256:
+        palette = palette_empty()
+    apply_house_ramp(palette, TURRET_HOUSE_COLOR, clear_reserved=False)
     return palette
 
 

@@ -104,6 +104,7 @@ const S = {
   sourceFrame: 0,
   includeShadow: true,
   houseOn: true,
+  previewPart: "body",
   showGrid: false,
   showCenter: true,
   previewBg: "blue",
@@ -258,6 +259,7 @@ function applyPreviewPan() {
 }
 function effectiveDirectionCount() {
   if (!S.project) return 1;
+  if (S.previewPart === "turret") return 32;
   if (S.project.assetType === "building") return 4;
   return clipDirectionCount(selectedClip());
 }
@@ -424,6 +426,7 @@ async function setProject(p) {
     S.buildingState = "normal";
   }
   S.directionIndex = 0;
+  S.previewPart = "body";
   S.includeShadow = p.output?.includeShadows !== false;
   S.houseOn = true;
   S.showGrid = false;
@@ -431,6 +434,10 @@ async function setProject(p) {
   $("#optShadow").checked = S.includeShadow;
   $("#optHouse").checked = true;
   $("#optGrid").checked = false;
+  const hasTurret = !!(p.turretFile && p.sourceKind === "vxl");
+  $("#previewPartLabel").classList.toggle("hidden", !hasTurret);
+  $("#previewPart").classList.toggle("hidden", !hasTurret);
+  $("#previewPart").value = S.previewPart;
   $("#previewFrame").className = "preview-frame fit";
   $("#emptyPreview").classList.add("hidden");
   updateSourceBar();
@@ -454,6 +461,7 @@ function previewPayload(quality = "draft", noCache = false) {
     includeShadow: S.includeShadow,
     houseOn: S.houseOn,
     directionIndex: S.directionIndex,
+    part: S.previewPart,
   };
   if (S.project.assetType === "building") payload.state = S.buildingState;
   else {
@@ -663,8 +671,11 @@ function rebuildPreviewDirections() {
   const rotation = previewRotation();
   S.directionIndex = clamp(S.directionIndex, 0, n - 1);
   sel.innerHTML = "";
+  const arrowType = (S.previewPart === "turret" &&
+    S.project?.sourceKind === "vxl" && S.project?.turretMode === "building")
+    ? "infantry" : S.project?.assetType;
   for (let i = 0; i < n; i++) {
-    sel.add(new Option(directionArrowLabel(S.project?.assetType, i, n, rotation), String(i)));
+    sel.add(new Option(directionArrowLabel(arrowType, i, n, rotation), String(i)));
   }
   sel.value = String(S.directionIndex);
 }
@@ -759,6 +770,13 @@ function syncRightPanel() {
    "#toggleHd2d", "#hd2dMode", "#hd2dPostStyle", "#hd2dOutlineWidth", "#hd2dColorThreshold",
    "#btnExportPreview", "#btnRenderFrame", "#previewView"].forEach(id => setDisabled(id, disable));
   if (!p) return;
+  const hasTurret = !!(p.turretFile && p.sourceKind === "vxl");
+  const fixedPalette = !!(p.palette && p.palette.fixed);
+  $("#turretModeRow").classList.toggle("hidden", !hasTurret);
+  $("#turretModeNote").classList.toggle("hidden", !hasTurret);
+  $("#turretModeSelect").value = p.turretMode === "building" ? "building" : "vehicle";
+  setDisabled("#houseColor", fixedPalette);
+  setDisabled("#houseColorHex", fixedPalette);
   const c = p.canvas || {};
   $("#canvasW").value = c.width ?? 512;
   $("#canvasH").value = c.height ?? 512;
@@ -902,6 +920,7 @@ function buildPatch() {
           ? p.hd2dPostStyle : "bil9_50_detail",
         hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
         hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
+        turretMode: p.turretMode === "building" ? "building" : "vehicle",
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],
@@ -2074,6 +2093,11 @@ async function renderPaletteTab() {
     colors = Array.from({ length: 256 }, (_, i) => i === 0 ? [0, 0, 0] : [128, 128, 128]);
   }
   S.paletteSelected = clamp(intOr(S.paletteSelected, 16), 0, 255);
+  const fixedPalette = !!(p.palette && p.palette.fixed);
+  ["#btnExtractPalette", "#btnRebuildHouse", "#btnImportPal", "#btnPalColorApply",
+   "#palSelectedColor"].forEach(id => {
+    const el = $(id); if (el) el.disabled = fixedPalette;
+  });
   $("#paletteGrid").innerHTML = colors.map((rgb, i) => {
     const cls = i === 0 ? "i0" : i >= 16 && i <= 31 ? "house" : i >= 240 ? "emissive" : "normal";
     const style = i === 0 ? "" : `style="background:${rgbCss(rgb)}"`;
@@ -2081,14 +2105,18 @@ async function renderPaletteTab() {
   }).join("");
   updatePaletteSide();
   $("#paletteHouseNote").textContent = `所属色基准：${p.houseColor || p.palette?.houseBase || "—"}；16–31 为 16 级所属色（16 最亮 → 31 最暗）。`;
-  $("#paletteExtractNote").textContent = p.palette?.extracted
-    ? "当前色盘来自待机动作取色（可继续手动编辑）。"
-    : "当前色盘还是初始状态；建议先“从待机动作取色”。";
+  $("#paletteExtractNote").textContent = fixedPalette
+    ? "带炮塔单位使用固定导入色盘：普通色保持 unit 色盘，16–31 固定为紫色所属色，不能取色或导入自定义色盘。"
+    : (p.palette?.extracted
+      ? "当前色盘来自待机动作取色（可继续手动编辑）。"
+      : "当前色盘还是初始状态；建议先“从待机动作取色”。");
   const renderNote = $("#paletteRenderNote");
   if (renderNote) {
-    renderNote.textContent = (p.sourceKind === "vxl" || p.sourceKind === "vox")
-      ? "此处色盘是 SHP 输出用自定义色盘；VXL 渲染使用设置里的 unit 色盘，不会把 unit 色盘直接写进 SHP。"
-      : "";
+    renderNote.textContent = fixedPalette
+      ? "此色盘就是导出 SHP 的固定导入色盘；所属色固定紫色，避免与 unit 普通色冲突。"
+      : ((p.sourceKind === "vxl" || p.sourceKind === "vox")
+        ? "此处色盘是 SHP 输出用自定义色盘；VXL 渲染使用设置里的 unit 色盘，不会把 unit 色盘直接写进 SHP。"
+        : "");
   }
 }
 
@@ -2116,6 +2144,7 @@ function selectPaletteIndex(i) {
 }
 function applyPaletteSelectedColor() {
   if (!S.project) return;
+  if (S.project.palette?.fixed) { toast("固定导入色盘不能手动改色", true, 5000); return; }
   const colors = S.project.palette.colors;
   const i = S.paletteSelected;
   colors[i] = hexToRgb($("#palSelectedColor").value);
@@ -2126,6 +2155,7 @@ function applyPaletteSelectedColor() {
 }
 async function extractPalette() {
   if (!S.project) return;
+  if (S.project.palette?.fixed) { toast("带炮塔单位使用固定导入色盘，不能自定义取色", true, 7000); return; }
   setBusy(true, "从待机动作取色（共 8 个方向）…");
   try {
     const res = await api(`/api/projects/${S.project.id}/palette/extract`, "POST", {});
@@ -2137,6 +2167,7 @@ async function extractPalette() {
 }
 async function rebuildHouseRamp() {
   if (!S.project) return;
+  if (S.project.palette?.fixed) { toast("带炮塔单位所属色固定为紫色", true, 5000); return; }
   setBusy(true, "重建所属色 16–31…");
   try {
     const res = await api(`/api/projects/${S.project.id}/housecolor`, "POST", { houseColor: S.project.houseColor });
@@ -3044,6 +3075,20 @@ function bindEvents() {
   $("#previewBg").addEventListener("change", e => { S.previewBg = e.target.value; applyPreviewBackground(); });
   $("#optCenter").addEventListener("change", e => { S.showCenter = e.target.checked; drawGridOverlay(); });
   $("#previewDir").addEventListener("change", e => { S.directionIndex = intOr(e.target.value, 0); requestPreview(); });
+  $("#previewPart").addEventListener("change", e => {
+    S.previewPart = e.target.value === "turret" ? "turret" : "body";
+    S.directionIndex = 0;
+    S.previewCache = null;
+    rebuildPreviewDirections();
+    requestPreview("final", true, true);
+  });
+  $("#turretModeSelect").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.turretMode = e.target.value === "building" ? "building" : "vehicle";
+    S.directionIndex = 0;
+    if (S.previewPart === "turret") rebuildPreviewDirections();
+    saveNow();
+  });
   $("#btnFit").addEventListener("click", () => {
     const f = $("#previewFrame"); f.classList.remove("actual"); f.classList.add("fit");
     requestAnimationFrame(() => { applyPreviewPan(); drawGridOverlay(); });
@@ -3289,6 +3334,7 @@ function bindEvents() {
   $("#palFileInput").addEventListener("change", async e => {
     const f = e.target.files && e.target.files[0];
     if (!f || !S.project) { e.target.value = ""; return; }
+    if (S.project.palette?.fixed) { toast("带炮塔单位使用固定导入色盘，不能导入自定义色盘", true, 7000); e.target.value = ""; return; }
     try {
       const dataUrl = await new Promise((resolve, reject) => {
         const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = () => reject(new Error("读取失败")); fr.readAsDataURL(f);

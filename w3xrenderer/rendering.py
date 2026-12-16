@@ -269,6 +269,8 @@ def get_worker(project: dict) -> BlenderWorker:
     load_key = (project.get("sourceKind", "w3x") + "|" + project.get("primaryContainer", "") +
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
+                "|" + project.get("turretFile", "") + "|" + project.get("turretHvaFile", "") +
+                "|" + project.get("barrelFile", "") + "|" + project.get("barrelHvaFile", "") +
                 "|" + ("hd2d" if project.get("hd2d") else "classic") +
                 "|" + str(project.get("hd2dMode", "post")) +
                 "|" + _hd2d_post_style(project) +
@@ -311,6 +313,14 @@ def get_worker(project: dict) -> BlenderWorker:
                 payload["vxl_file"] = str(Path(project["sourceDir"]) / project["vxlFile"])
             if project.get("hvaFile"):
                 payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
+            if project.get("turretFile"):
+                payload["turret_file"] = str(Path(project["sourceDir"]) / project["turretFile"])
+                if project.get("turretHvaFile"):
+                    payload["turret_hva_file"] = str(Path(project["sourceDir"]) / project["turretHvaFile"])
+            if project.get("barrelFile"):
+                payload["barrel_file"] = str(Path(project["sourceDir"]) / project["barrelFile"])
+                if project.get("barrelHvaFile"):
+                    payload["barrel_hva_file"] = str(Path(project["sourceDir"]) / project["barrelHvaFile"])
             payload["vxl_palette"] = _render_palette(project)
             payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
@@ -378,6 +388,17 @@ def yaw_offset(project: dict, clip: dict | None = None) -> float:
     return base
 
 
+def turret_yaw_offset(project: dict) -> float:
+    """Yaw for the separate vehicle/building turret SHP stream.
+
+    RA2Scripts always places the turret at north for frame 0; vehicle turrets
+    advance clockwise while building turrets advance counter-clockwise.
+    """
+    if project.get("sourceKind") in ("vxl", "vox"):
+        return 90.0 + 180.0 + float(project.get("sceneRotation", 0.0) or 0.0)
+    return yaw_offset(project, None)
+
+
 def _mat_flags(project: dict) -> dict:
     m = project.get("materials") or {}
     return {"normalMap": bool(m.get("normalMap", True)),
@@ -387,7 +408,7 @@ def _mat_flags(project: dict) -> dict:
 
 def _render_payload(project, clip, material_map, animation, direction_index, kind,
                     output, source_frame=0, damage_layer=None, extra_canvas=None,
-                    house_color_on=True):
+                    house_color_on=True, part="body"):
     cfg = load_app_config()
     pc = project.get("canvas") or {}
     offset_x = pc.get("offsetX", 0.0)
@@ -412,22 +433,35 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         ss = max(4, ss)
     if extra_canvas:
         canvas.update(extra_canvas)
-    direction_count = effective_direction_count(project, clip)
-    stored_direction = int(direction_index)
-    # RA2Scripts' main entry script rotates infantry by -45 degrees per
-    # direction and vehicles (including aircraft) by +45/+11.25, so the two
-    # direction streams run in opposite rotational senses.  Direction 0 is
-    # the up-facing view for both.  Buildings keep their existing order until
-    # compared against a building baseline.
-    asset = str(project.get("assetType") or "").lower()
-    if asset == "infantry" and direction_count:
-        stored_direction = (direction_count // 2 - stored_direction) % direction_count
-    elif asset in ("vehicle", "air") and direction_count:
-        stored_direction = (direction_count // 2 + stored_direction) % direction_count
+    if part == "turret":
+        # Separate SHP turret: fixed 32 headings, frame 0 = ↑.  Vehicles use
+        # the same clockwise order as VEH32; buildings use the opposite order
+        # specified by RA2Scripts' Turret_B routine.
+        direction_count = 32
+        index = int(direction_index) % direction_count
+        if str(project.get("turretMode") or "vehicle") == "building":
+            stored_direction = (direction_count // 2 - index) % direction_count
+        else:
+            stored_direction = (direction_count // 2 + index) % direction_count
+        yaw = turret_yaw_offset(project)
+    else:
+        direction_count = effective_direction_count(project, clip)
+        stored_direction = int(direction_index)
+        # RA2Scripts' main entry script rotates infantry by -45 degrees per
+        # direction and vehicles (including aircraft) by +45/+11.25, so the two
+        # direction streams run in opposite rotational senses.  Direction 0 is
+        # the up-facing view for both.  Buildings keep their existing order
+        # until compared against a building baseline.
+        asset = str(project.get("assetType") or "").lower()
+        if asset == "infantry" and direction_count:
+            stored_direction = (direction_count // 2 - stored_direction) % direction_count
+        elif asset in ("vehicle", "air") and direction_count:
+            stored_direction = (direction_count // 2 + stored_direction) % direction_count
+        yaw = yaw_offset(project, clip)
     direction = {
         "index": stored_direction,
         "count": direction_count,
-        "yaw_offset": yaw_offset(project, clip),
+        "yaw_offset": yaw,
     }
     return {
         "output": str(output), "kind": kind, "canvas": canvas,
@@ -440,6 +474,7 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "house_color_on": bool(house_color_on),
         "m3_house_channel": project.get("m3HouseChannel", "A"),
         "vxl_palette": _render_palette(project, house_color_on),
+        "vxl_part": part,
     }
 
 
@@ -454,7 +489,7 @@ def source_frame_at(project: dict, clip: dict, k: int) -> int:
 
 def render_single_raw(project, material_map, clip, direction_index, source_frame, kind, output,
                       damage_layer=None, supersample=None, draft=False, extra_canvas=None,
-                      house_color_on=True, apply_outline=True):
+                      house_color_on=True, apply_outline=True, part="body"):
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
@@ -467,7 +502,8 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     payload = _render_payload(project, clip, material_map, anim, direction_index, kind, output,
                               source_frame=source_frame, damage_layer=damage_layer,
-                              extra_canvas=extra_canvas, house_color_on=house_color_on)
+                              extra_canvas=extra_canvas, house_color_on=house_color_on,
+                              part=part)
     if kind == "shadow":
         # The binary shadow pass is rendered at the final mask resolution and
         # thresholded; no Catmull-Rom supersampling is needed for it.
@@ -502,7 +538,8 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
 
 def render_pair_raw(project, material_map, clip, direction_index, source_frame,
                     body_output, shadow_output, damage_layer=None, body_supersample=None,
-                    draft=False, extra_canvas=None, house_color_on=True, apply_outline=True):
+                    draft=False, extra_canvas=None, house_color_on=True, apply_outline=True,
+                    part="body"):
     """Render body + binary shadow in one worker round-trip for preview caching."""
     worker = get_worker(project)
     work_dir = Path(project["workDir"])
@@ -517,12 +554,12 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     body = _render_payload(
             project, clip, material_map, anim, direction_index, "body", body_output,
             source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
-            house_color_on=house_color_on,
+            house_color_on=house_color_on, part=part,
         )
     shadow = _render_payload(
             project, clip, material_map, anim, direction_index, "shadow", shadow_output,
             source_frame=source_frame, damage_layer=damage_layer, extra_canvas=extra_canvas,
-            house_color_on=house_color_on,
+            house_color_on=house_color_on, part=part,
         )
     if body_supersample is not None:
         body["supersample"] = int(body_supersample)
@@ -557,7 +594,7 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
 def render_top_view(project: dict, clip: dict | None, direction_index: int,
                     source_frame: int, house_on: bool = True,
                     top_span: float | None = None,
-                    damage_layer: str | None = None) -> dict:
+                    damage_layer: str | None = None, part: str = "body") -> dict:
     """Render the current pose with an orthographic top camera at the origin.
 
     The returned metadata describes how a drag in this top-view image maps back
@@ -577,7 +614,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
     result = render_single_raw(
         project, material_map, clip, direction_index, source_frame, "body", out,
         damage_layer=damage_layer, supersample=1, draft=False, extra_canvas=extra,
-        house_color_on=house_on,
+        house_color_on=house_on, part=part,
     )
     im = Image.open(out).convert("RGBA")
     return {
@@ -590,7 +627,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
 
 def render_side_view(project: dict, clip: dict | None, direction_index: int,
                      source_frame: int, house_on: bool = True,
-                     damage_layer: str | None = None) -> dict:
+                     damage_layer: str | None = None, part: str = "body") -> dict:
     """Render the current pose with an orthographic side camera."""
     material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
     if not material_map and project.get("sourceKind") not in ("m3", "vxl", "vox"):
@@ -603,7 +640,7 @@ def render_side_view(project: dict, clip: dict | None, direction_index: int,
         project, material_map, clip, direction_index, source_frame, "body", out,
         damage_layer=damage_layer, supersample=1, draft=False,
         extra_canvas={"view": "side"}, house_color_on=house_on,
-        apply_outline=False,
+        apply_outline=False, part=part,
     )
     im = Image.open(out).convert("RGBA")
     return {
@@ -671,7 +708,7 @@ def preview_layers_payload(layers: dict) -> dict:
 def render_preview_layers(project: dict, clip: dict | None, direction_index: int = 0,
                           source_frame: int = 0, include_shadow: bool = True,
                           house_on: bool = True, damage_layer: str | None = None,
-                          quality: str = "draft") -> dict:
+                          quality: str = "draft", part: str = "body") -> dict:
     """Render body, cut shadow and their composite for one preview frame.
 
     Draft and final differ in resolution/sampling (and shadow sample count),
@@ -683,7 +720,7 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
     pid = project["id"]
     cache = data_root() / "cache" / "previews" / pid
     cache.mkdir(parents=True, exist_ok=True)
-    tag = (f"{clip.get('id') if clip else 'main'}_{direction_index}_{source_frame}_"
+    tag = (f"{part}_{clip.get('id') if clip else 'main'}_{direction_index}_{source_frame}_"
            f"{int(include_shadow)}_{int(house_on)}_{damage_layer or 'normal'}_{quality}_{uuid.uuid4().hex[:8]}")
     raw_body = cache / f"{tag}_body_raw.png"
     raw_shadow = cache / f"{tag}_shadow_raw.png"
@@ -694,12 +731,12 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
         render_pair_raw(
             project, mat, clip, direction_index, source_frame, raw_body, raw_shadow,
             damage_layer, body_supersample=1 if quality == "draft" else None,
-            draft=quality == "draft", house_color_on=house_on,
+            draft=quality == "draft", house_color_on=house_on, part=part,
         )
     else:
         render_single_raw(project, mat, clip, direction_index, source_frame, "body", raw_body, damage_layer,
         supersample=((4 if _hd2d_enabled(project) and _hd2d_mode(project) == "mesh" else 1) if quality == "draft" else None),
-                              draft=quality == "draft", house_color_on=house_on)
+                              draft=quality == "draft", house_color_on=house_on, part=part)
     canvas = project.get("canvas") or {}
     w = int(canvas.get("width", 512))
     h = int(canvas.get("height", 512))
@@ -732,10 +769,10 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
 
 def preview(project: dict, clip: dict | None, direction_index: int = 0, source_frame: int = 0,
             include_shadow: bool = True, house_on: bool = True, damage_layer: str | None = None,
-            quality: str = "draft"):
+            quality: str = "draft", part: str = "body"):
     """Backward-compatible wrapper returning the composite preview image."""
     layers = render_preview_layers(project, clip, direction_index, source_frame, include_shadow,
-                                   house_on, damage_layer, quality)
+                                   house_on, damage_layer, quality, part=part)
     base = layers["composite"]
     return base, _save_base64_png(base)
 

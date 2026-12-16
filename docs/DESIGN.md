@@ -112,11 +112,14 @@ FastAPI 本地服务（127.0.0.1）
 
 - 源目录含 `.vxl`、且没有 `.w3x`/`.m3` 时进入 VXL 工程；多个 VXL 作为 `containers` 列在顶部主容器下拉里，可将 `containerFile` 传给 `/api/projects/scan` 选择具体文件。
 - `w3xrenderer/vxl.py` 按 CNCMaps 的 VXL/HVA 结构解析 header、section、body spans、tailer 和 HVA 矩阵；HVA 按 `frame * sections + section` 存储，矩阵为 3×4 行向量。
-- VXL 没有贴图。渲染颜色使用载入的 256 色 unit `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。这份 unit 色盘只用于绘制 VXL（`vxlRenderPalette`），不直接作为 SHP 色盘；SHP 使用从渲染帧合成、16–31 专属所属色的自定义色盘（`palette.colors`）。提取时用未套所属色的 `vxlBasePalette` 渲染待机帧，并剔除 unit 色盘中与所属色阶重叠的颜色。
+- VXL 没有贴图。渲染颜色使用载入的 256 色 unit `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。一般 VXL 的 unit 色盘只用于绘制（`vxlRenderPalette`），SHP 使用从渲染帧合成、16–31 专属所属色的自定义色盘（`palette.colors`）；提取时用未套所属色的 `vxlBasePalette` 渲染待机帧，并剔除 unit 色盘中与所属色阶重叠的颜色。
+- 例外：**带炮塔单位不能使用自定义色盘**（引擎限制）。这类项目改用固定导入色盘：普通色保持 unit 色盘原值，索引 16–31 固定为紫色色系（`#7B2FD1`，`palette.fixed=True`）；不取色、不导入、不允许改所属色，导出 `palette.pal` 即为该固定色盘。已检查 unittem / unitsno 的普通槽与紫色 16–31 不存在同色碰撞。
 - 网格只生成外表面：相邻实体之间的面丢弃；在 2D slice 上按“同色 + 同 NormalIndex”做贪心矩形合并。保留 `NormalIndex` 是为了复现 VXLSE/3ds Max OBJ 流程中的逐体素光照法线；合并结果存入 Blender 自定义循环法线。
 - VXL 材质是一张 256×1 的色盘图（最近邻采样），每个四边形的 UV 指向其色盘索引；不生成贴图文件也不走 OBJ 中转。
 - 每个 VXL section 建一个 mesh 对象并挂在 `VXLRoot` 下；HVA 矩阵在渲染时写到 `matrix_basis`，顶点仍保留 section MinBounds；HVA 的位移按 `hva_multiplier * section.Scale` 缩放。
 - 相机和灯光来自 `config/base_scenes.json`：陆军 VXL/VOX 使用 `vxl` 场景，飞行器 VXL/VOX 使用 `air` 场景（各自包含完整的灯光组、投影灯和相机，不再做“VXL 本体 + 飞行器影子灯”的混搭）。VXL 的 root 保留 Z 原点，X/Y 居中，便于与既有地板和方向系统复用。
+- 炮塔：载入 VXL 时自动查找同目录的 `<stem>tur.vxl`、对应 `.hva`，以及链接在炮塔上的 `<stem>barl.vxl` / `.hva`；没有 barl 就只渲染 tur，不报错。车身渲染只显示 body，不显示 turret/barl 及其影子；炮塔渲染只显示 turret+barl，不显示 body 及其影子。`turretMode` 明确区分 `vehicle`（RA2Scripts SHP_Turret 顺时针 +11.25°/帧）和 `building`（Turret_B 逆时针 -11.25°/帧），两者都以 ↑ 为第 0 帧。
+- 炮塔 SHP 帧：载具把炮塔合并进车身 SHP，固定顺序为 **车身正常帧（每方向可多帧）→ 32 向炮塔各 1 帧（含 barl）→ 车身影子 → 32 向炮塔影子**。炮塔固定 32 向，不随车身动作帧数变化。建筑炮塔仍单独输出 32 向炮塔动画。
 - VXL 的过程预览（draft）只渲染本体，不跑影子 pass；最终导出仍按 `includeShadows` 生成本体和影子。`assetType=air` 时，本体和影子都使用所选 `air` 场景；陆军本体和影子都使用其基准场景。
 
 ### 2.5 MagicaVoxel VOX 输入
@@ -464,6 +467,7 @@ palette/current.pal          当前工作色盘（如已生成）
 
 1. 关闭所属色显示（所属色区域按原贴图颜色渲染），只取待机动作的 8 个方向（建筑 4 向）。
    - VXL/VOX 关闭所属色显示时使用未套所属色的 `vxlBasePalette` 渲染；取色后剔除 unit 色盘 16–31（以及当前所属色阶）中的颜色，再把 16–31 填成所属色专属色阶。VXL 的 `vxlRenderPalette` 只用于 3D 渲染，不进入 SHP 色盘。
+   - 带炮塔的 VXL 跳过上述取色：直接使用固定导入色盘（unit 普通色 + 紫色 16–31），`palette.fixed=True`；色盘工具中的取色、导入、改色和所属色编辑均禁用。
 2. 普通颜色：收集不透明像素，按出现频率保留常用色到 1–15、32–239（最多 223 个）；映射到 6-bit 色盘空间，重复色合并，不进行色系均匀化。
 3. 自发光颜色：单独从自发光 pass 收集，填入 240–255；没有发光源时保留不使用。
 4. 所属色 16–31：从 GUI 所属色生成 16 级明暗；16 为基色，31 最暗。GUI 所属色可任意自定义并在修改后自动重建 16–31；也可手动编辑或导入/导出 `.pal` 覆盖。自动取色会保留手工编辑的 16–31 和 240–255，不会重置所属色。
@@ -573,7 +577,7 @@ output/<baseName>_<timestamp>/
 - 预索引规则：alpha=0 → 索引 0；不透明像素从非透明槽取最近色。临时色盘把索引 0 换成色盘中未使用的哨兵色，暂存 PNG 的透明像素也使用该哨兵色；否则 ImageShaper 以左上角 RGB 作透明键，会把不透明纯黑影子转成索引 0 并写出 0 尺寸帧，SHP Builder 打不开。最终交付的 `palette.pal` 索引 0 仍是普通透明槽。
 - ImageShaper 的输出名由首个输入帧名推导；worker 把该组帧按 `frame_00000.png...` 暂存，调用后把生成的 `frame.shp` 改名为目标 SHP。输出后再校验 SHP 头、帧数、宽高，并拒绝任何 0 尺寸/无数据的空帧。
 - ImageShaper 写出的 SHP 带受限 ACL，普通用户 token 无法打开；发布前对最终 SHP 执行 `icacls <file> /reset`，恢复为继承输出目录的权限。
-- 导出前若项目色盘未提取（正常槽全黑），会自动调用现有“从待机 8 帧取色”逻辑，生成色盘后再调用 ImageShaper；用户自定义色盘则直接使用。
+- 导出前若项目色盘未提取（正常槽全黑），会自动调用现有“从待机 8 帧取色”逻辑，生成色盘后再调用 ImageShaper；用户自定义色盘则直接使用。带炮塔项目的固定导入色盘（`palette.fixed=True`）不会自动取色，直接写入 `palette.pal`。
 - 坦克/飞行器/步兵输出单一 `<base>.shp`，同时写 `<base>.ini`；建筑 4 方向文件各自出 SHP（`<base>_main_1..4.shp`），建筑 INI 仍由用户手写。
 - 色盘始终外部交付 `palette.pal`；SHP 压缩固定为 RLE-Zero。8.4 的硬索引后处理尚未接入，当前由自定义色盘的最近色映射决定索引。
 

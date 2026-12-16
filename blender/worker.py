@@ -1013,6 +1013,27 @@ class RenderWorker:
             hp = Path(hva_path)
             if hp.is_file():
                 hva_data = vxlsrc.read_hva(hp)
+        part_specs = [("body", vxl_data, hva_data)]
+        if payload.get("turret_file"):
+            turret_path = Path(payload["turret_file"])
+            if not turret_path.is_file():
+                raise RuntimeError("turret VXL file not found: " + str(turret_path))
+            turret_data = vxlsrc.read_vxl(turret_path)
+            turret_hva = None
+            turret_hva_path = payload.get("turret_hva_file") or ""
+            if turret_hva_path and Path(turret_hva_path).is_file():
+                turret_hva = vxlsrc.read_hva(Path(turret_hva_path))
+            part_specs.append(("turret", turret_data, turret_hva))
+            if payload.get("barrel_file"):
+                barrel_path = Path(payload["barrel_file"])
+                if not barrel_path.is_file():
+                    raise RuntimeError("barrel VXL file not found: " + str(barrel_path))
+                barrel_data = vxlsrc.read_vxl(barrel_path)
+                barrel_hva = None
+                barrel_hva_path = payload.get("barrel_hva_file") or ""
+                if barrel_hva_path and Path(barrel_hva_path).is_file():
+                    barrel_hva = vxlsrc.read_hva(Path(barrel_hva_path))
+                part_specs.append(("barrel", barrel_data, barrel_hva))
         self.scene.render.fps = 30
         material = self._make_vxl_material()
         palette = payload.get("vxl_palette") or []
@@ -1020,65 +1041,83 @@ class RenderWorker:
         color_map = None
         if self.hd2d:
             color_map = hd2dsrc.build_color_map(
-                vxl_data.get("sections", []), palette,
+                [section for _, part_data, _ in part_specs
+                 for section in part_data.get("sections", [])], palette,
                 int(payload.get("hd2d_color_threshold", 128) or 0),
             )
         scene = self.scene
         self.vxl_root = bpy.data.objects.new("VXLRoot", None)
         scene.collection.objects.link(self.vxl_root)
+        self.vxl_part_objects = {}
         point_sets = []
-        for section in vxl_data.get("sections", []):
-            build_section = section
-            if color_map is not None:
-                build_section = dict(section)
-                build_section["voxels"] = hd2dsrc.apply_color_map(
-                    np.asarray(section["voxels"], dtype=np.uint8), color_map
-                )
-            if self.hd2d:
-                mesh_data = hd2dsrc.build_section_hd2d(build_section)
+
+        def build_part(part_name, part_data, part_hva, collect_points=False):
+            part_points = []
+            for section in part_data.get("sections", []):
+                build_section = section
+                if color_map is not None:
+                    build_section = dict(section)
+                    build_section["voxels"] = hd2dsrc.apply_color_map(
+                        np.asarray(section["voxels"], dtype=np.uint8), color_map
+                    )
+                if self.hd2d:
+                    mesh_data = hd2dsrc.build_section_hd2d(build_section)
+                else:
+                    mesh_data = vxlsrc.build_section_mesh(section)
+                if not mesh_data["quads"]:
+                    continue
+                tag = "%s_%d" % (part_name, section["index"])
+                mesh = bpy.data.meshes.new("VXL_" + tag)
+                mesh.from_pydata(mesh_data["vertices"], [], mesh_data["quads"])
+                mesh.update(calc_edges=True)
+                uv_layer = mesh.uv_layers.new(name="UVMap")
+                for poly, color_index in zip(mesh.polygons, mesh_data["colors"]):
+                    u = (int(color_index) + 0.5) / 256.0
+                    for li in poly.loop_indices:
+                        uv_layer.data[li].uv = (u, 0.5)
+                mesh.materials.append(material)
+                mesh.shade_smooth()
+                loop_normals = []
+                if mesh_data.get("loop_normals"):
+                    for normals in mesh_data["loop_normals"]:
+                        loop_normals.extend([tuple(n) for n in normals])
+                else:
+                    for normal in mesh_data["normals"]:
+                        loop_normals.extend([tuple(normal)] * 4)
+                try:
+                    mesh.normals_split_custom_set(loop_normals)
+                except Exception:
+                    pass
+                obj = bpy.data.objects.new("VXL_" + tag, mesh)
+                scene.collection.objects.link(obj)
+                obj.parent = self.vxl_root
+                mesh_id = "%s_%d" % (part_name, section["index"])
+                self.objects.append({"obj": obj, "mesh_id": mesh_id, "part": part_name})
+                self.vxl_part_objects.setdefault(part_name, []).append(obj)
+                raw_hva = None
+                if part_hva and section["index"] < part_hva.get("section_count", 0):
+                    raw_hva = part_hva["matrices"][:, section["index"], :]
+                self.vxl_sections.append({
+                    "obj": obj,
+                    "mesh_id": mesh_id,
+                    "part": part_name,
+                    "hva_raw": raw_hva,
+                    "hva_multiplier": float(section.get("hva_multiplier", 1.0)),
+                    "scale": list(mesh_data.get("scale") or [1.0, 1.0, 1.0]),
+                })
+                if collect_points:
+                    part_points.append(np.asarray(mesh_data["vertices"], dtype=np.float32))
+            return part_points
+
+        for part_name, part_data, part_hva in part_specs:
+            if part_name == "body":
+                point_sets.extend(build_part(part_name, part_data, part_hva, True))
             else:
-                mesh_data = vxlsrc.build_section_mesh(section)
-            if not mesh_data["quads"]:
-                continue
-            mesh = bpy.data.meshes.new("VXL_%d" % section["index"])
-            mesh.from_pydata(mesh_data["vertices"], [], mesh_data["quads"])
-            mesh.update(calc_edges=True)
-            uv_layer = mesh.uv_layers.new(name="UVMap")
-            for poly, color_index in zip(mesh.polygons, mesh_data["colors"]):
-                u = (int(color_index) + 0.5) / 256.0
-                for li in poly.loop_indices:
-                    uv_layer.data[li].uv = (u, 0.5)
-            mesh.materials.append(material)
-            mesh.shade_smooth()
-            loop_normals = []
-            if mesh_data.get("loop_normals"):
-                for normals in mesh_data["loop_normals"]:
-                    loop_normals.extend([tuple(n) for n in normals])
-            else:
-                for normal in mesh_data["normals"]:
-                    loop_normals.extend([tuple(normal)] * 4)
-            try:
-                mesh.normals_split_custom_set(loop_normals)
-            except Exception:
-                pass
-            obj = bpy.data.objects.new("VXL_%d" % section["index"], mesh)
-            scene.collection.objects.link(obj)
-            obj.parent = self.vxl_root
-            mesh_id = "section_%d" % section["index"]
-            self.objects.append({"obj": obj, "mesh_id": mesh_id})
-            raw_hva = None
-            if hva_data and section["index"] < hva_data.get("section_count", 0):
-                raw_hva = hva_data["matrices"][:, section["index"], :]
-            self.vxl_sections.append({
-                "obj": obj,
-                "mesh_id": mesh_id,
-                "hva_raw": raw_hva,
-                "hva_multiplier": float(section.get("hva_multiplier", 1.0)),
-                "scale": list(mesh_data.get("scale") or [1.0, 1.0, 1.0]),
-            })
-            point_sets.append(np.asarray(mesh_data["vertices"], dtype=np.float32))
+                build_part(part_name, part_data, part_hva)
         if not self.objects:
             raise RuntimeError("no renderable VXL sections in " + str(vxl_path))
+        if not point_sets:
+            raise RuntimeError("no renderable body VXL sections in " + str(vxl_path))
         points = np.concatenate(point_sets, axis=0)
         lo = points.min(axis=0)
         hi = points.max(axis=0)
@@ -1131,6 +1170,15 @@ class RenderWorker:
                 (float(h[8]), float(h[9]), float(h[10]), float(h[11]) * mult * scale[2]),
                 (0.0, 0.0, 0.0, 1.0),
             ))
+        bpy.context.view_layer.update()
+
+    def _set_vxl_part(self, part: str = "body"):
+        """Show only one logical VXL layer for the current render pass."""
+        show = {"turret", "barrel"} if part == "turret" else {"body"}
+        for part_name, objects in getattr(self, "vxl_part_objects", {}).items():
+            visible = part_name in show
+            for obj in objects:
+                obj.hide_render = not visible
         bpy.context.view_layer.update()
 
     def _prepare_m3_materials(self, meshes):
@@ -2095,6 +2143,7 @@ class RenderWorker:
         if self.source_kind == "vxl":
             self._set_vxl_palette(payload.get("vxl_palette") or [])
             self._apply_vxl_frame(int(animation.get("frame", 0)) if animation else 0)
+            self._set_vxl_part(str(payload.get("vxl_part") or "body"))
         elif self.source_kind == "m3":
             self._apply_m3_house_color(payload)
             if animation and animation.get("action"):

@@ -71,6 +71,11 @@
           <option value="body">本体</option>
           <option value="shadow">影子</option>
         </select>
+        <label class="small muted hidden" id="previewPartLabel">部件</label>
+        <select id="previewPart" class="select hidden" title="车身和炮塔分开渲染；导出时按格式合并到同一个 SHP">
+          <option value="body">车身</option>
+          <option value="turret">炮塔</option>
+        </select>
         <span class="spacer"></span>
         <label class="small muted">方向</label>
         <select id="previewDir" class="select"></select>
@@ -184,6 +189,14 @@
         <label>默认方向数</label>
         <select id="directionsSelect" class="select"></select>
       </div>
+      <div class="form-row hidden" id="turretModeRow">
+        <label>炮塔转向</label>
+        <select id="turretModeSelect" class="select" title="RA2Scripts 的车辆炮塔 +11.25°/帧；建筑炮塔 -11.25°/帧">
+          <option value="vehicle">车辆（顺时针）</option>
+          <option value="building">建筑（逆时针）</option>
+        </select>
+      </div>
+      <div class="panel-note hidden" id="turretModeNote">炮塔帧固定 32 向各 1 帧；车身仍按动作/方向输出多帧。</div>
       <div class="form-row">
         <label>基础名</label>
         <input id="baseName" class="text" type="text" spellcheck="false">

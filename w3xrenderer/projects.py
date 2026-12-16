@@ -31,6 +31,25 @@ def _vxl_palettes(base_palette, house: str):
     return base, render, shp
 
 
+def _sidecar_vxl_file(source_dir: Path, stem: str, suffix: str) -> Path | None:
+    wanted = (stem + suffix).lower()
+    try:
+        for item in source_dir.iterdir():
+            if item.is_file() and item.name.lower() == wanted:
+                return item
+    except OSError:
+        return None
+    return None
+
+
+def _vxl_turret_sidecars(source_dir: Path, stem: str):
+    turret = _sidecar_vxl_file(source_dir, stem, "tur.vxl")
+    barrel = _sidecar_vxl_file(source_dir, stem, "barl.vxl") if turret is not None else None
+    turret_hva = _sidecar_vxl_file(source_dir, stem, "tur.hva") if turret is not None else None
+    barrel_hva = _sidecar_vxl_file(source_dir, stem, "barl.hva") if barrel is not None else None
+    return turret, turret_hva, barrel, barrel_hva
+
+
 def _snap_rotation(value: float, mode: str) -> float:
     v = max(-360.0, min(360.0, float(value)))
     if mode == "snap45":
@@ -418,6 +437,7 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
     hva_file = vxlsrc.find_hva_for(primary_file)
     hva_data = vxlsrc.read_hva(hva_file) if hva_file is not None else None
     frames = max(1, int(hva_data["frames"])) if hva_data else 1
+    turret_file, turret_hva, barrel_file, barrel_hva = _vxl_turret_sidecars(source_dir, stem)
 
     house = cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
     configured = str(cfg.get("vxl_palette") or "").strip()
@@ -439,7 +459,13 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
             )
     else:
         palette = pal.read_pal(palette_path)
-    vxl_base_palette, render_palette, shp_palette = _vxl_palettes(palette, house)
+    if turret_file is not None:
+        house = pal.TURRET_HOUSE_COLOR
+        vxl_base_palette = [list(c) for c in palette][:256]
+        render_palette = pal.fixed_turret_palette(palette)
+        shp_palette = [list(c) for c in render_palette]
+    else:
+        vxl_base_palette, render_palette, shp_palette = _vxl_palettes(palette, house)
 
     if asset_type == "air" and "air" in scene_ids():
         base_scene = "air"
@@ -484,6 +510,11 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "vxlFile": primary_file.name,
         "hvaFile": hva_file.name if hva_file is not None else "",
         "hvaFrames": frames,
+        "turretFile": turret_file.name if turret_file is not None else "",
+        "turretHvaFile": turret_hva.name if turret_hva is not None else "",
+        "barrelFile": barrel_file.name if barrel_file is not None else "",
+        "barrelHvaFile": barrel_hva.name if barrel_hva is not None else "",
+        "turretMode": "building" if asset_type == "building" else "vehicle",
         "vxlPalette": str(palette_path) if palette_path is not None else "",
         "vxlBasePalette": vxl_base_palette,
         "vxlRenderPalette": render_palette,
@@ -513,7 +544,8 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "directions": directions,
         "supersample": int(cfg.get("render", {}).get("supersample", 2)),
         "building": {"kind": "normal", "workAnimations": []},
-        "palette": {"colors": shp_palette, "houseBase": house, "extracted": False},
+        "palette": {"colors": shp_palette, "houseBase": house, "extracted": False,
+                    "fixed": turret_file is not None},
         "output": {"baseName": stem, "includeShadows": True},
         "warnings": [],
         "createdAt": time.time(),
@@ -775,6 +807,35 @@ def normalize_project(project: dict) -> dict:
         project["hd2dColorThreshold"] = max(0, min(160, threshold))
         project["hd2dMode"] = project.get("hd2dMode") if project.get("hd2dMode") in ("post", "mesh") else "post"
         project["hd2dPostStyle"] = project.get("hd2dPostStyle") if project.get("hd2dPostStyle") in ("bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface") else "bil9_50_detail"
+        if project.get("sourceKind") == "vxl":
+            source_dir = Path(project.get("sourceDir") or "")
+            stem = Path(str(project.get("vxlFile") or "")).stem
+            if source_dir.is_dir() and stem:
+                turret, turret_hva, barrel, barrel_hva = _vxl_turret_sidecars(source_dir, stem)
+                project["turretFile"] = turret.name if turret is not None else ""
+                project["turretHvaFile"] = turret_hva.name if turret_hva is not None else ""
+                project["barrelFile"] = barrel.name if barrel is not None else ""
+                project["barrelHvaFile"] = barrel_hva.name if barrel_hva is not None else ""
+            mode = project.get("turretMode")
+            if mode not in ("vehicle", "building"):
+                mode = "building" if project.get("assetType") == "building" else "vehicle"
+            project["turretMode"] = mode
+            if project.get("turretFile"):
+                house = pal.TURRET_HOUSE_COLOR
+                project["houseColor"] = house
+                base = (project.get("vxlBasePalette")
+                        or project.get("vxlRenderPalette")
+                        or (project.get("palette") or {}).get("colors"))
+                fixed = pal.fixed_turret_palette(base)
+                project["vxlRenderPalette"] = [list(c) for c in fixed]
+                project["palette"] = {
+                    "colors": [list(c) for c in fixed],
+                    "houseBase": house,
+                    "extracted": False,
+                    "fixed": True,
+                }
+            elif isinstance(project.get("palette"), dict):
+                project["palette"].pop("fixed", None)
     else:
         project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
     if project.get("sourceKind") == "m3":

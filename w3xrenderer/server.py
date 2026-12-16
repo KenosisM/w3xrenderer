@@ -332,7 +332,8 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     allowed = {"canvas", "houseColor", "materials", "clips", "directions", "supersample",
                "building", "palette", "output", "warnings", "name", "sceneRotation", "rotationMode",
                    "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel",
-                   "hd2d", "hd2dOutlineWidth", "hd2dColorThreshold", "hd2dMode", "hd2dPostStyle"}
+                   "hd2d", "hd2dOutlineWidth", "hd2dColorThreshold", "hd2dMode", "hd2dPostStyle",
+                   "turretMode"}
     patch = {k: v for k, v in payload.items() if k in allowed}
     before_house = p.get("houseColor")
     p = deep_merge(p, patch)
@@ -351,6 +352,7 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
 @app.post("/api/projects/{pid}/preview")
 def api_preview(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
+    part = "turret" if str(payload.get("part") or "").lower() == "turret" else "body"
     include_shadow = bool(payload.get("includeShadow", p.get("output", {}).get("includeShadows", True)))
     house_on = bool(payload.get("houseOn", True))
     no_cache = bool(payload.get("noCache", False))
@@ -366,18 +368,19 @@ def api_preview(pid: str, payload: dict = Body(default={})):
         preview_cache.cancel(pid)
     try:
         if p.get("assetType") == "building":
-            direction = max(0, min(3, int(payload.get("directionIndex", 0))))
+            dcount = 32 if part == "turret" else 4
+            direction = max(0, min(dcount - 1, int(payload.get("directionIndex", 0))))
             state = payload.get("state") or "normal"
             layer = tex.damage_layer_for_state(p, state)
             layers = rendering.render_preview_layers(
-                p, None, direction, 0, include_shadow, house_on, layer, quality=quality
+                p, None, direction, 0, include_shadow, house_on, layer, quality=quality, part=part
             )
             data = rendering.preview_layers_payload(layers)
             return {
                 "image": data["image"], "body": data["body"], "shadow": data["shadow"],
                 "width": data["width"], "height": data["height"],
                 "include_shadow": data["include_shadow"],
-                "state": state, "directionIndex": direction, "directionCount": 4,
+                "state": state, "directionIndex": direction, "directionCount": dcount, "part": part,
                 "layer": layer, "quality": quality, "cached": False,
                 "cache": {"active": False},
             }
@@ -385,13 +388,13 @@ def api_preview(pid: str, payload: dict = Body(default={})):
         if clip is None:
             raise rendering.BlenderError("这个资产没有可用的 W3DAnimation")
         direction = int(payload.get("directionIndex", 0))
-        dcount = rendering.effective_direction_count(p, clip)
+        dcount = 32 if part == "turret" else rendering.effective_direction_count(p, clip)
         direction = max(0, min(dcount - 1, direction))
         frame = int(payload.get("sourceFrame", clip.get("sourceStart", 0)))
         frame = max(int(clip.get("sourceStart", 0)), min(int(clip.get("sourceEnd", frame)), frame))
         cached = False
         target = None
-        if quality == "draft" and not no_cache:
+        if quality == "draft" and not no_cache and part == "body":
             target = preview_cache.ensure(p, clip, direction, house_on)
             data = preview_cache.get_frame(target, frame)
             if data is not None:
@@ -400,13 +403,13 @@ def api_preview(pid: str, payload: dict = Body(default={})):
                 # Even when the UI hides the shadow, the cache stores both
                 # layers so toggling later does not need another render.
                 layers = rendering.render_preview_layers(
-                    p, clip, direction, frame, True, house_on, None, quality="draft"
+                    p, clip, direction, frame, True, house_on, None, quality="draft", part=part
                 )
                 data = rendering.preview_layers_payload(layers)
                 preview_cache.store_frame(target, frame, data)
         else:
             layers = rendering.render_preview_layers(
-                p, clip, direction, frame, include_shadow, house_on, None, quality=quality
+                p, clip, direction, frame, include_shadow, house_on, None, quality=quality, part=part
             )
             data = rendering.preview_layers_payload(layers)
         if not include_shadow and data.get("shadow"):
@@ -419,7 +422,7 @@ def api_preview(pid: str, payload: dict = Body(default={})):
             "width": data["width"], "height": data["height"],
             "include_shadow": data.get("include_shadow", include_shadow),
             "clipUid": clip["uid"], "directionIndex": direction, "sourceFrame": frame,
-            "directionCount": dcount, "clip": clip, "quality": quality, "cached": cached,
+            "directionCount": dcount, "clip": clip, "quality": quality, "cached": cached, "part": part,
             "cache": preview_cache.status(pid),
         }
     except Exception as exc:
@@ -439,35 +442,37 @@ def api_preview_cache(pid: str):
 def api_top_view(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     house_on = bool(payload.get("houseOn", True))
+    part = "turret" if str(payload.get("part") or "").lower() == "turret" else "body"
     top_span = payload.get("topSpan")
     try:
         preview_cache.cancel(pid)
         if p.get("assetType") == "building":
-            direction = max(0, min(3, int(payload.get("directionIndex", 0))))
+            dcount = 32 if part == "turret" else 4
+            direction = max(0, min(dcount - 1, int(payload.get("directionIndex", 0))))
             state = payload.get("state") or "normal"
             layer = tex.damage_layer_for_state(p, state)
             data = rendering.render_top_view(
                 p, None, direction, 0, house_on=house_on,
-                top_span=top_span, damage_layer=layer,
+                top_span=top_span, damage_layer=layer, part=part,
             )
             return {
                 **data, "clipUid": None, "directionIndex": direction,
-                "directionCount": 4, "sourceFrame": 0,
+                "directionCount": dcount, "sourceFrame": 0, "part": part,
             }
         clip = get_clip(p, payload.get("clipUid")) or idle_clip(p)
         if clip is None:
             raise rendering.BlenderError("这个资产没有可用的 W3DAnimation")
         direction = int(payload.get("directionIndex", 0))
-        dcount = rendering.effective_direction_count(p, clip)
+        dcount = 32 if part == "turret" else rendering.effective_direction_count(p, clip)
         direction = max(0, min(dcount - 1, direction))
         frame = int(payload.get("sourceFrame", clip.get("sourceStart", 0)))
         frame = max(int(clip.get("sourceStart", 0)), min(int(clip.get("sourceEnd", frame)), frame))
         data = rendering.render_top_view(
-            p, clip, direction, frame, house_on=house_on, top_span=top_span,
+            p, clip, direction, frame, house_on=house_on, top_span=top_span, part=part,
         )
         return {
             **data, "clipUid": clip["uid"], "directionIndex": direction,
-            "directionCount": dcount, "sourceFrame": frame,
+            "directionCount": dcount, "sourceFrame": frame, "part": part,
         }
     except Exception as exc:
         raise HTTPException(500, str(exc))
@@ -477,34 +482,36 @@ def api_top_view(pid: str, payload: dict = Body(default={})):
 def api_side_view(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     house_on = bool(payload.get("houseOn", True))
+    part = "turret" if str(payload.get("part") or "").lower() == "turret" else "body"
     try:
         preview_cache.cancel(pid)
         if p.get("assetType") == "building":
-            direction = max(0, min(3, int(payload.get("directionIndex", 0))))
+            dcount = 32 if part == "turret" else 4
+            direction = max(0, min(dcount - 1, int(payload.get("directionIndex", 0))))
             state = payload.get("state") or "normal"
             layer = tex.damage_layer_for_state(p, state)
             data = rendering.render_side_view(
                 p, None, direction, 0, house_on=house_on,
-                damage_layer=layer,
+                damage_layer=layer, part=part,
             )
             return {
                 **data, "clipUid": None, "directionIndex": direction,
-                "directionCount": 4, "sourceFrame": 0,
+                "directionCount": dcount, "sourceFrame": 0, "part": part,
             }
         clip = get_clip(p, payload.get("clipUid")) or idle_clip(p)
         if clip is None:
             raise rendering.BlenderError("这个资产没有可用的 W3DAnimation")
         direction = int(payload.get("directionIndex", 0))
-        dcount = rendering.effective_direction_count(p, clip)
+        dcount = 32 if part == "turret" else rendering.effective_direction_count(p, clip)
         direction = max(0, min(dcount - 1, direction))
         frame = int(payload.get("sourceFrame", clip.get("sourceStart", 0)))
         frame = max(int(clip.get("sourceStart", 0)), min(int(clip.get("sourceEnd", frame)), frame))
         data = rendering.render_side_view(
-            p, clip, direction, frame, house_on=house_on,
+            p, clip, direction, frame, house_on=house_on, part=part,
         )
         return {
             **data, "clipUid": clip["uid"], "directionIndex": direction,
-            "directionCount": dcount, "sourceFrame": frame,
+            "directionCount": dcount, "sourceFrame": frame, "part": part,
         }
     except Exception as exc:
         raise HTTPException(500, str(exc))
@@ -695,6 +702,8 @@ def _custom_palette_parts(project: dict):
 def api_palette_extract(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     try:
+        if p.get("palette", {}).get("fixed") or p.get("turretFile"):
+            raise ValueError("带炮塔单位使用固定导入色盘，不支持从渲染图取自定义色盘")
         asset = p.get("assetType")
         clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
         if asset != "building" and clip is None:
@@ -717,6 +726,17 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
                                         house_color_on=False, apply_outline=False)
             images.append(rendering.catmull_rom_resize(Image.open(raw), int(p["canvas"]["width"]), int(p["canvas"]["height"])))
             raw.unlink(missing_ok=True)
+            if p.get("turretFile"):
+                raw_turret = cache / ("turret_%03d.png" % di)
+                rendering.render_single_raw(
+                    p, mat, clip, di, frame, "body", raw_turret, None,
+                    house_color_on=False, apply_outline=False, part="turret",
+                )
+                images.append(rendering.catmull_rom_resize(
+                    Image.open(raw_turret),
+                    int(p["canvas"]["width"]), int(p["canvas"]["height"]),
+                ))
+                raw_turret.unlink(missing_ok=True)
         colors = pal.extract_common_colors(images, limit=len(pal.NORMAL_SLOTS))
         if not colors:
             raise ValueError("渲染图中没有可取色的像素")
@@ -741,6 +761,8 @@ def api_palette_extract(pid: str, payload: dict = Body(default={})):
 def api_palette_import(pid: str, payload: dict = Body(...)):
     p = _load(pid)
     try:
+        if p.get("palette", {}).get("fixed") or p.get("turretFile"):
+            raise ValueError("带炮塔单位使用固定导入色盘，不能导入自定义色盘")
         b = _decode_data_url(payload.get("pal", ""))
         if len(b) < 768:
             raise ValueError("palette file must be at least 768 bytes")
@@ -768,6 +790,10 @@ def api_palette_export(pid: str):
 @app.post("/api/projects/{pid}/housecolor")
 def api_housecolor(pid: str, payload: dict = Body(...)):
     p = _load(pid)
+    if p.get("palette", {}).get("fixed") or p.get("turretFile"):
+        p["houseColor"] = pal.TURRET_HOUSE_COLOR
+        save_project(p)
+        return {"project": p}
     p["houseColor"] = payload.get("houseColor", "#7B2FD1")
     pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
                          clear_reserved=p.get("sourceKind") not in ("vxl", "vox"))
@@ -838,29 +864,82 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
     full_shadow = bool(p.get("fullShadow", p.get("baseScene") == "air"))
     normal_paths = {}
 
-    plan = []
+    normal_plan = []
     for clip in clips:
         for di in range(rendering.effective_direction_count(p, clip)):
             for k in range(int(clip["outputFrames"])):
-                plan.append(("normal", clip, di, k))
-    if p.get("output", {}).get("includeShadows", True):
-        for clip in clips:
-            for di in range(rendering.effective_direction_count(p, clip)):
-                for k in range(int(clip["outputFrames"])):
-                    plan.append(("shadow", clip, di, k))
-    job["total"] = len(plan)
+                normal_plan.append((clip, di, k))
+    include_shadow = bool(p.get("output", {}).get("includeShadows", True))
+    has_turret = bool(p.get("sourceKind") == "vxl" and p.get("turretFile"))
+    turret_clip = {
+        "uid": "turret::SHPTurret", "id": "Turret", "actionType": "", "frames": 1,
+        "sourceStart": 0, "sourceEnd": 0, "outputFrames": 1,
+        "directionCount": 32, "rotation": 0.0,
+    }
+    total = len(normal_plan)
+    if has_turret:
+        total += 32
+    if include_shadow:
+        total += len(normal_plan)
+        if has_turret:
+            total += 32
+    job["total"] = total
     frames = []
-    for idx, (kind, clip, di, k) in enumerate(plan):
+    turret_normal_paths = {}
+    done = 0
+
+    def next_frame_path():
+        return out_group / ("%04d.png" % len(frames))
+
+    def record_frame(path, meta):
+        frames.append({"index": len(frames), "file": "groups/main/frames/%04d.png" % len(frames),
+                       **meta})
+
+    for clip, di, k in normal_plan:
         if job["cancel"].is_set():
             job["status"] = "cancelled"; return
         sf = rendering.source_frame_at(p, clip, k)
-        raw = tmp / ("f_%06d.png" % idx)
-        rendering.render_single_raw(p, mat, clip, di, sf, "body" if kind == "normal" else "shadow", raw, None)
-        final = out_group / ("%04d.png" % idx)
-        if kind == "normal":
+        raw = tmp / ("f_%06d.png" % done)
+        rendering.render_single_raw(p, mat, clip, di, sf, "body", raw, None)
+        final = next_frame_path()
+        _write_png(Image.open(raw), final, w, h)
+        normal_paths[(clip.get("uid"), di, k)] = final
+        raw.unlink(missing_ok=True)
+        record_frame(final, {
+            "kind": "body", "part": "body",
+            "action": clip.get("actionType", ""), "direction": di + 1,
+            "directionCount": rendering.effective_direction_count(p, clip),
+            "sourceFrame": sf, "clip": clip.get("id", ""),
+        })
+        done += 1; job["progress"] = done
+        job["message"] = "车身 帧 %d/%d" % (done, total)
+
+    if has_turret:
+        for di in range(32):
+            if job["cancel"].is_set():
+                job["status"] = "cancelled"; return
+            raw = tmp / ("t_%03d.png" % di)
+            rendering.render_single_raw(
+                p, mat, turret_clip, di, 0, "body", raw, None, part="turret",
+            )
+            final = next_frame_path()
             _write_png(Image.open(raw), final, w, h)
-            normal_paths[(clip.get("uid"), di, k)] = final
-        else:
+            turret_normal_paths[di] = final
+            raw.unlink(missing_ok=True)
+            record_frame(final, {
+                "kind": "body", "part": "turret", "action": "Turret",
+                "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
+                "clip": "Turret",
+            })
+            done += 1; job["progress"] = done
+            job["message"] = "炮塔 帧 %d/%d" % (done, total)
+
+    if include_shadow:
+        for clip, di, k in normal_plan:
+            if job["cancel"].is_set():
+                job["status"] = "cancelled"; return
+            raw = tmp / ("s_%06d.png" % done)
+            rendering.render_single_raw(p, mat, clip, di, 0, "shadow", raw, None)
             shadow_im = Image.open(raw).convert("RGBA")
             if shadow_im.size != (w, h):
                 shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
@@ -869,17 +948,119 @@ def _render_vehicle_job(job: dict, p: dict, base_dir: Path, manifest: dict, grou
                 if body_path is not None and Path(body_path).is_file():
                     shadow_im = rendering.cut_shadow_by_body(shadow_im, Image.open(body_path))
             shadow_im = rendering.binary_shadow_mask(shadow_im)
-            final.parent.mkdir(parents=True, exist_ok=True)
+            final = next_frame_path()
             shadow_im.save(final)
-        raw.unlink(missing_ok=True)
-        frames.append({"index": idx, "file": "groups/main/frames/%04d.png" % idx, "kind": kind,
-                       "action": clip.get("actionType", ""), "direction": di + 1,
-                       "directionCount": rendering.effective_direction_count(p, clip),
-                       "sourceFrame": sf, "clip": clip.get("id", "")})
-        job["progress"] = idx + 1
-        job["message"] = "帧 %d/%d" % (idx + 1, len(plan))
+            raw.unlink(missing_ok=True)
+            record_frame(final, {
+                "kind": "shadow", "part": "body",
+                "action": clip.get("actionType", ""), "direction": di + 1,
+                "directionCount": rendering.effective_direction_count(p, clip),
+                "sourceFrame": rendering.source_frame_at(p, clip, k),
+                "clip": clip.get("id", ""),
+            })
+            done += 1; job["progress"] = done
+            job["message"] = "车身影子 帧 %d/%d" % (done, total)
+
+    if include_shadow and has_turret:
+        for di in range(32):
+            if job["cancel"].is_set():
+                job["status"] = "cancelled"; return
+            raw = tmp / ("ts_%03d.png" % di)
+            rendering.render_single_raw(
+                p, mat, turret_clip, di, 0, "shadow", raw, None, part="turret",
+            )
+            shadow_im = Image.open(raw).convert("RGBA")
+            if shadow_im.size != (w, h):
+                shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
+            if not full_shadow:
+                shadow_im = rendering.cut_shadow_by_body(
+                    shadow_im, Image.open(turret_normal_paths[di]),
+                )
+            shadow_im = rendering.binary_shadow_mask(shadow_im)
+            final = next_frame_path()
+            shadow_im.save(final)
+            raw.unlink(missing_ok=True)
+            record_frame(final, {
+                "kind": "shadow", "part": "turret", "action": "Turret",
+                "direction": di + 1, "directionCount": 32, "sourceFrame": 0,
+                "clip": "Turret",
+            })
+            done += 1; job["progress"] = done
+            job["message"] = "炮塔影子 帧 %d/%d" % (done, total)
+
     groups.append({"id": "main", "kind": "vehicle_single", "direction": None,
                    "frameCount": len(frames), "frames": frames})
+
+
+def _render_turret_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc):
+    """Render the separate 32-heading SHP vehicle/building turret stream."""
+    include_shadow = bool(p.get("output", {}).get("includeShadows", True))
+    out_group = base_dir / "groups" / "turret" / "frames"
+    out_group.mkdir(parents=True, exist_ok=True)
+    mat = tex.build_material_map(p, house_color_on=True, damage_layer=None)
+    w = int(p["canvas"]["width"]); h = int(p["canvas"]["height"])
+    tmp = data_root() / "cache" / "render_tmp" / p["id"]
+    tmp.mkdir(parents=True, exist_ok=True)
+    full_shadow = bool(p.get("fullShadow", p.get("baseScene") == "air"))
+    clip = {
+        "uid": "turret::SHP", "id": "Turret", "actionType": "", "frames": 1,
+        "sourceStart": 0, "sourceEnd": 0, "outputFrames": 1,
+        "directionCount": 32, "rotation": 0.0,
+    }
+    total = 32 * (2 if include_shadow else 1)
+    job["total"] = int(job.get("total", 0) or 0) + total
+    frames = []
+    normal_paths = {}
+    done = 0
+    for di in range(32):
+        if job["cancel"].is_set():
+            job["status"] = "cancelled"; return
+        raw = tmp / ("t_%03d.png" % di)
+        rendering.render_single_raw(
+            p, mat, clip, di, 0, "body", raw, None, part="turret",
+        )
+        final = out_group / ("%04d.png" % len(frames))
+        _write_png(Image.open(raw), final, w, h)
+        normal_paths[di] = final
+        raw.unlink(missing_ok=True)
+        frames.append({
+            "index": len(frames), "file": "groups/turret/frames/%04d.png" % len(frames),
+            "kind": "body", "action": "Turret", "part": "turret",
+            "direction": di + 1, "directionCount": 32,
+        })
+        done += 1; job["progress"] = int(job.get("progress", 0) or 0) + 1
+        job["message"] = "炮塔 帧 %d/%d" % (done, total)
+    if include_shadow:
+        for di in range(32):
+            if job["cancel"].is_set():
+                job["status"] = "cancelled"; return
+            raw = tmp / ("ts_%03d.png" % di)
+            rendering.render_single_raw(
+                p, mat, clip, di, 0, "shadow", raw, None, part="turret",
+            )
+            shadow_im = Image.open(raw).convert("RGBA")
+            if shadow_im.size != (w, h):
+                shadow_im = shadow_im.resize((w, h), Image.Resampling.NEAREST)
+            if not full_shadow:
+                shadow_im = rendering.cut_shadow_by_body(
+                    shadow_im, Image.open(normal_paths[di]),
+                )
+            shadow_im = rendering.binary_shadow_mask(shadow_im)
+            final = out_group / ("%04d.png" % len(frames))
+            shadow_im.save(final)
+            raw.unlink(missing_ok=True)
+            frames.append({
+                "index": len(frames), "file": "groups/turret/frames/%04d.png" % len(frames),
+                "kind": "shadow", "action": "Turret", "part": "turret",
+                "direction": di + 1, "directionCount": 32,
+            })
+            done += 1; job["progress"] = int(job.get("progress", 0) or 0) + 1
+            job["message"] = "炮塔影子 帧 %d/%d" % (done, total)
+    groups.append({
+        "id": "turret", "kind": "vehicle_turret", "direction": None,
+        "frameCount": len(frames), "frames": frames,
+        "turretMode": p.get("turretMode", "vehicle"),
+    })
 
 
 def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc):
@@ -956,6 +1137,8 @@ def _group_shp_name(base: str, group: dict) -> str:
     gid = _safe_filename(str(group.get("id") or "main"))
     if group.get("kind") == "vehicle_single":
         return base + ".shp"
+    if group.get("kind") == "vehicle_turret":
+        return base + "tur.shp"
     return base + "_" + gid + ".shp"
 
 
@@ -978,6 +1161,9 @@ def _run_render_job(job: dict, project: dict):
             "houseBlend": project.get("houseBlend", "multiply"),
             "baseScene": project.get("baseScene"),
             "fullShadow": project.get("fullShadow"),
+            "turretFile": project.get("turretFile", ""),
+            "turretMode": project.get("turretMode", ""),
+            "barrelFile": project.get("barrelFile", ""),
             "directions": rendering.direction_count(project),
             "sceneRotation": project.get("sceneRotation", 0.0),
             "rotationMode": project.get("rotationMode", "free"),
@@ -990,6 +1176,9 @@ def _run_render_job(job: dict, project: dict):
             _render_building_job(job, project, out_root, manifest, groups, None)
         else:
             _render_vehicle_job(job, project, out_root, manifest, groups, None)
+        if (project.get("assetType") == "building" and project.get("sourceKind") == "vxl"
+                and project.get("turretFile")):
+            _render_turret_job(job, project, out_root, manifest, groups, None)
         if job["cancel"].is_set() or job["status"] == "cancelled":
             return
         palette_path = out_root / "palette.pal"
@@ -1033,7 +1222,9 @@ def _run_render_job(job: dict, project: dict):
 def api_render(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     preview_cache.cancel(pid)
-    if not p.get("palette", {}).get("extracted") and not _palette_has_normal_colors(p):
+    if (not p.get("palette", {}).get("fixed")
+            and not p.get("palette", {}).get("extracted")
+            and not _palette_has_normal_colors(p)):
         # A fresh project's palette has only the house ramp.  Reuse the
         # existing "extract from idle 8 frames" implementation before export
         # so ImageShaper receives a usable custom palette.
