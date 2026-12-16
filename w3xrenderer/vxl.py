@@ -202,6 +202,15 @@ def write_vxl(path: str | Path, sections: list[dict], palette: list[list[int]] |
         grid = np.asarray(section["voxels"], dtype=np.uint8)
         if grid.shape != (sx, sy, sz):
             raise ValueError("VXL section grid shape does not match size")
+        normals = section.get("normals")
+        if normals is None:
+            normals = section.get("normal_grid")
+        if normals is not None:
+            normals = np.asarray(normals, dtype=np.uint8)
+            if normals.shape != (sx, sy, sz):
+                normals = None
+        if normals is None:
+            normals = np.zeros((sx, sy, sz), dtype=np.uint8)
         cell_count = sx * sy
         starts = np.full(cell_count, -1, dtype=np.int32)
         ends = np.full(cell_count, -1, dtype=np.int32)
@@ -224,7 +233,7 @@ def write_vxl(path: str | Path, sections: list[dict], palette: list[list[int]] |
                         payload.append(run_len & 0xFF)
                         for zz in range(run_start, z):
                             payload.append(int(column[zz]) & 0xFF)
-                            payload.append(0)  # normal index
+                            payload.append(int(normals[x, y, zz]) & 0xFF)
                         payload.append(run_len & 0xFF)
                         skip = 0
                     else:

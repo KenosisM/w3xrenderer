@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import autonormals
 from .vox_default_palette import VOX_DEFAULT_PALETTE
 
 
@@ -394,9 +395,9 @@ def vox_to_sections(vox: dict, target_palette: list[list[int]]) -> dict:
                 "min_bounds": [float(bx), float(by), float(bz)],
                 "max_bounds": [float(bx + seg["size_x"]), float(by + seg["size_y"]), float(bz + seg["size_z"])],
                 "hva_multiplier": 1.0,
-                "normals_mode": 0,
+                "normals_mode": 5,
                 "voxels": seg["grid"],
-                "normal_grid": None,
+                "normals": autonormals.auto_normals(seg["grid"]),
                 "voxel_count": int(np.count_nonzero(seg["grid"])),
                 "colors": sorted(int(v) for v in np.unique(seg["grid"]) if v),
             })

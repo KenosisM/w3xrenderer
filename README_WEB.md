@@ -109,7 +109,7 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 
 - 把含 `.vox` 的目录填入源目录即可；多文件用顶部主容器切换。解析逻辑参考 Weaver 的 `js/core/vox.js`，多部件场景图的旋转/平移和相对位置会保留。
 - VOX 是 RGB，不是 RA2 色号；导入时按最近色映射到设置页“VXL / VOX 色盘文件”指定的 `.pal`（跳过透明索引 0）。之后 16–31 仍随所属色更新。
-- 导入后会在工作目录生成内部 VXL，后续复用 VXL 的减面外壳、VXL 场景、调色盘、影子和 SHP/INI 导出。VOX 当前是静态单帧，不带 HVA；也还没有移植 Weaver 的逐体素自动法线，暂用几何面法线。
+- 导入后会在工作目录生成内部 VXL，后续复用 VXL 的减面外壳、VXL 场景、调色盘、影子和 SHP/INI 导出。VOX 当前是静态单帧，不带 HVA；导入时会移植 Weaver / VXLSE 的 Tangent Plane AutoNormals 计算逐表面体素平滑法线。
 
 ## 输出结构
 

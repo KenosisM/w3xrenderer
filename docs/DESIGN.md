@@ -125,7 +125,7 @@ FastAPI 本地服务（127.0.0.1）
 - 坐标按 Weaver 的 `(vx, vy, vz) = (-my, -mx, +mz)`；多部件相对位置通过各 section 的 MinBounds 保留，整体 X/Y 居中、Z 从 0 开始。
 - VOX 的 1 基 RGBA 色号按 RGB 最近色映射到 `vxl_palette` 指定的 256 色单位色盘，跳过透明索引 0；索引 16–31 仍由 `apply_house_ramp(..., clear_reserved=False)` 管理。
 - 导入时把转换后的 sections 写成工作目录中的内部 VXL（`write_vxl`），worker 复用 VXL 的外壳减面、色盘材质、场景、影子与导出路径。VOX 是单帧静态模型，无 HVA。
-- VOX 自身没有法线；内部 VXL 用 `normals_mode=0`，网格生成时回退到几何面法线。Weaver 的逐体素自动法线算法暂未移植，后续需要更接近 Weaver 光照时可补上。
+- VOX 自身没有法线；`w3xrenderer/autonormals.py` 移植 Weaver / VXLSE 的 Tangent Plane AutoNormals，逐表面体素计算法线并写入内部 VXL 的 normal index；`normals_mode=5` 使用 Weaver 的 244 项 RA2 法线表，避免与 CNCMaps 表尾部差异影响光照。
 
 ---
 

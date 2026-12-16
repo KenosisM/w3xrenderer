@@ -104,7 +104,7 @@ python -m uvicorn w3xrenderer.server:app --host 127.0.0.1 --port 17650
 - 解析器参考 Weaver 的 `js/core/vox.js`；支持场景图里多模型/多实例，保留各部件相对位置，坐标按 Weaver 的 `(vx, vy, vz) = (-my, -mx, +mz)` 转换。
 - VOX 存 RGB，没有 RA2 色号；导入时按欧氏距离映射到设置里指定的目标 `.pal` 最近色（跳过透明索引 0）。16–31 仍按所属色重建，其它索引保留原值。
 - 导入时会在工作目录生成一份内部 VXL，再复用 VXL 的外壳减面、法线、材质、场景、影子和 SHP/INI 导出路径；不依赖 OBJ 中转。
-- 当前 VOX 没有 HVA 动画，是单帧静态模型；VOX 本身不带法线，目前用几何面法线。Weaver 里那套逐体素自动法线（`autonormals.js`）尚未移植。
+- 当前 VOX 没有 HVA 动画，是单帧静态模型；VOX 本身不带法线，导入时移植 Weaver / VXLSE 的 Tangent Plane AutoNormals（`autonormals.js`），逐表面体素计算平滑法线并写入 VXL 法线索引。
 - 过程预览只画本体，成品导出带影子；`assetType=air` 时沿用 VXL 本体 + Aircraft 影子灯规则。
 
 ## 输出结构
