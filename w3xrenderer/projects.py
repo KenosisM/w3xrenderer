@@ -364,6 +364,8 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "hd2d": False,
         "hd2dOutlineWidth": 1,
         "hd2dColorThreshold": 128,
+        "hd2dMode": "post",
+        "hd2dPostStyle": "bil9_50_detail",
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -482,6 +484,8 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "hd2d": False,
         "hd2dOutlineWidth": 1,
         "hd2dColorThreshold": 128,
+        "hd2dMode": "post",
+        "hd2dPostStyle": "bil9_50_detail",
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -723,6 +727,8 @@ def normalize_project(project: dict) -> dict:
         project["hd2dOutlineWidth"] = max(1, min(2, width))
         threshold = int(project.get("hd2dColorThreshold", 128) or 0)
         project["hd2dColorThreshold"] = max(0, min(160, threshold))
+        project["hd2dMode"] = project.get("hd2dMode") if project.get("hd2dMode") in ("post", "mesh") else "post"
+        project["hd2dPostStyle"] = project.get("hd2dPostStyle") if project.get("hd2dPostStyle") in ("bil9_50_detail", "detail_enhance", "detail_contrast") else "bil9_50_detail"
     else:
         project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"
     if project.get("sourceKind") == "m3":

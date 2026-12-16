@@ -619,7 +619,7 @@ function updatePreviewCaption() {
     const note = $("#m3HouseNote");
     if (row) row.style.display = "none";
     if (note) note.style.display = "none";
-    ["#hd2dRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
+    ["#hd2dRow", "#hd2dModeRow", "#hd2dPostStyleRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
       const el = $(id); if (el) el.style.display = "none";
     });
     return;
@@ -755,7 +755,7 @@ function syncRightPanel() {
    "#btnCenter",
    "#houseColor", "#houseColorHex", "#btnEditPalette", "#toggleNormal", "#toggleSpec",
    "#toggleEmissive", "#btnOpenChannels", "#directionsSelect", "#baseName", "#outputShadow", "#btnRenderAll",
-   "#toggleHd2d", "#hd2dOutlineWidth", "#hd2dColorThreshold",
+   "#toggleHd2d", "#hd2dMode", "#hd2dPostStyle", "#hd2dOutlineWidth", "#hd2dColorThreshold",
    "#btnExportPreview", "#btnRenderFrame", "#previewView"].forEach(id => setDisabled(id, disable));
   if (!p) return;
   const c = p.canvas || {};
@@ -783,15 +783,23 @@ function syncRightPanel() {
   if (m3Note) m3Note.style.display = m3 ? "" : "none";
   if (m3) $("#m3HouseChannel").value = p.m3HouseChannel || "A";
   const hd2dSupported = p.sourceKind === "vxl" || p.sourceKind === "vox";
-  ["#hd2dRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
+  ["#hd2dRow", "#hd2dModeRow", "#hd2dPostStyleRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
     const el = $(id); if (el) el.style.display = hd2dSupported ? "" : "none";
   });
   if (hd2dSupported) {
     $("#toggleHd2d").checked = p.hd2d === true;
+    const hd2dMode = p.hd2dMode === "mesh" ? "mesh" : "post";
+    $("#hd2dMode").value = hd2dMode;
+    $("#hd2dPostStyle").value = ["bil9_50_detail", "detail_enhance", "detail_contrast"].includes(p.hd2dPostStyle)
+      ? p.hd2dPostStyle : "bil9_50_detail";
     $("#hd2dOutlineWidth").value = String(p.hd2dOutlineWidth || 1);
     const threshold = p.hd2dColorThreshold ?? 128;
     $("#hd2dColorThreshold").value = String(threshold);
     $("#hd2dColorThresholdValue").textContent = String(threshold);
+    const colorRow = $("#hd2dColorRow");
+    if (colorRow) colorRow.style.display = hd2dMode === "mesh" ? "" : "none";
+    const postStyleRow = $("#hd2dPostStyleRow");
+    if (postStyleRow) postStyleRow.style.display = hd2dMode === "post" ? "" : "none";
   }
   $("#toggleNormal").checked = p.materials?.normalMap !== false;
   $("#toggleSpec").checked = p.materials?.specMap !== false;
@@ -888,7 +896,10 @@ function buildPatch() {
   return {
         clips: p.clips, canvas: p.canvas, houseColor: p.houseColor, houseBlend: p.houseBlend || "multiply", materials: p.materials,
         m3HouseChannel: p.m3HouseChannel || "A",
-        hd2d: p.hd2d === true, hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
+        hd2d: p.hd2d === true, hd2dMode: p.hd2dMode === "mesh" ? "mesh" : "post",
+        hd2dPostStyle: ["bil9_50_detail", "detail_enhance", "detail_contrast"].includes(p.hd2dPostStyle)
+          ? p.hd2dPostStyle : "bil9_50_detail",
+        hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
         hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
     supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
@@ -2863,6 +2874,21 @@ function bindEvents() {
   $("#toggleHd2d").addEventListener("change", e => {
     if (!S.project) return;
     S.project.hd2d = e.target.checked;
+    scheduleProjectSync();
+  });
+  $("#hd2dMode").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.hd2dMode = e.target.value === "mesh" ? "mesh" : "post";
+    const colorRow = $("#hd2dColorRow");
+    if (colorRow) colorRow.style.display = S.project.hd2dMode === "mesh" ? "" : "none";
+    const postStyleRow = $("#hd2dPostStyleRow");
+    if (postStyleRow) postStyleRow.style.display = S.project.hd2dMode === "post" ? "" : "none";
+    scheduleProjectSync();
+  });
+  $("#hd2dPostStyle").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.hd2dPostStyle = ["bil9_50_detail", "detail_enhance", "detail_contrast"].includes(e.target.value)
+      ? e.target.value : "bil9_50_detail";
     scheduleProjectSync();
   });
   $("#hd2dOutlineWidth").addEventListener("change", e => {

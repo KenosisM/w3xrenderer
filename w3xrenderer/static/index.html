@@ -137,6 +137,21 @@
       <hr>
       <div class="panel-title">HD-2D</div>
       <label class="check block" id="hd2dRow" style="display:none"><input type="checkbox" id="toggleHd2d"> 启用 HD-2D 平滑渲染（VXL / VOX）</label>
+      <div class="form-row" id="hd2dModeRow" style="display:none">
+        <label title="后处理保留经典网格；网格重建为实验模式">HD-2D 方式</label>
+        <select id="hd2dMode" class="select">
+          <option value="post">经典网格 + 2D 后处理（推荐）</option>
+          <option value="mesh">网格重建（实验）</option>
+        </select>
+      </div>
+      <div class="form-row" id="hd2dPostStyleRow" style="display:none">
+        <label title="仅在“经典网格 + 2D 后处理”方式下生效">后处理方式</label>
+        <select id="hd2dPostStyle" class="select">
+          <option value="bil9_50_detail">双边平滑 + 细节增强</option>
+          <option value="detail_enhance">仅细节增强</option>
+          <option value="detail_contrast">细节增强 + 对比度</option>
+        </select>
+      </div>
       <div class="form-row" id="hd2dWidthRow" style="display:none">
         <label title="HD-2D 描边宽度；按最终 SHP 像素计算">描边宽度</label>
         <select id="hd2dOutlineWidth" class="select">
@@ -149,7 +164,7 @@
         <input id="hd2dColorThreshold" type="range" min="0" max="160" step="4" value="128" style="flex:1">
         <span id="hd2dColorThresholdValue" class="small muted" style="min-width:2.2em;text-align:right">128</span>
       </div>
-      <div class="panel-note" id="hd2dNote" style="display:none">重建平滑几何、近似色归一（阈值可调，越大色块越大）、外轮廓描边和 4× 抗锯齿；影子同步使用平滑几何。关闭后完全回到经典渲染。</div>
+      <div class="panel-note" id="hd2dNote" style="display:none">推荐“经典网格 + 2D 后处理”：保留经典几何，在成片上做边缘保持平滑/细节增强，再描边与 4× 抗锯齿；可选三种后处理。“网格重建”是实验模式，会重建 Smooth-Voxels 几何并使用颜色归一。关闭后完全回到经典渲染。</div>
       <hr>
       <div class="panel-title">材质</div>
       <label class="check block"><input type="checkbox" id="toggleNormal" checked> 凹凸 / NormalMap</label>

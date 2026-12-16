@@ -18,6 +18,7 @@ from PIL import Image
 from . import palette as pal
 from .core import ROOT, data_root, load_app_config, resolve_config_path
 from .outline import apply_outline as apply_hd2d_outline
+from .postprocess import apply_postprocess as apply_hd2d_postprocess
 from .scenes import worker_scene_payload
 from .textures import (
     build_material_map, channel_path, composite_texture, damage_layer_for_state,
@@ -29,6 +30,17 @@ MARK = "@@W3X@@"
 
 def _hd2d_enabled(project) -> bool:
     return bool(project.get("hd2d") and project.get("sourceKind") in ("vxl", "vox"))
+
+
+def _hd2d_mode(project) -> str:
+    if not _hd2d_enabled(project):
+        return "classic"
+    return project.get("hd2dMode") if project.get("hd2dMode") in ("post", "mesh") else "post"
+
+
+def _hd2d_post_style(project) -> str:
+    style = project.get("hd2dPostStyle")
+    return style if style in ("bil9_50_detail", "detail_enhance", "detail_contrast") else "bil9_50_detail"
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +249,8 @@ def get_worker(project: dict) -> BlenderWorker:
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
                 "|" + ("hd2d" if project.get("hd2d") else "classic") +
+                "|" + str(project.get("hd2dMode", "post")) +
+                "|" + _hd2d_post_style(project) +
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
     with _WORKER_LOCK:
@@ -276,7 +290,7 @@ def get_worker(project: dict) -> BlenderWorker:
             if project.get("hvaFile"):
                 payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
             payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
-            payload["hd2d"] = bool(project.get("hd2d"))
+            payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
             if str(project.get("assetType") or "").lower() == "air":
                 # VXL body lighting is its own scene; aircraft shadow ticks
@@ -440,6 +454,8 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
         payload["supersample"] = int(supersample)
     payload["draft"] = bool(draft)
     result = worker.call("render", payload, timeout=600)
+    if _hd2d_mode(project) == "post" and kind == "body" and apply_outline:
+        apply_hd2d_postprocess(output, _hd2d_post_style(project))
     if _hd2d_enabled(project) and kind == "body" and apply_outline:
         apply_hd2d_outline(
             output, project.get("palette", {}).get("colors") or [],
@@ -479,6 +495,8 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     body["draft"] = bool(draft)
     shadow["draft"] = bool(draft)
     result = worker.call("render_pair", {"body": body, "shadow": shadow}, timeout=600)
+    if _hd2d_mode(project) == "post" and apply_outline:
+        apply_hd2d_postprocess(body_output, _hd2d_post_style(project))
     if _hd2d_enabled(project) and apply_outline:
         apply_hd2d_outline(
             body_output, project.get("palette", {}).get("colors") or [],
