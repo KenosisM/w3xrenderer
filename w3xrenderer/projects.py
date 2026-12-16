@@ -269,6 +269,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "houseColor": house,
         "houseBlend": "add",
         "m3HouseBlendMigrated": True,
+        "m3AutoFitCamera": True,
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -776,6 +777,15 @@ def normalize_project(project: dict) -> dict:
         if abs((float(project.get("sceneRotation") or 0.0) % 360.0) - 180.0) < 1e-6:
             project["sceneRotation"] = 0.0
         project["vxlDefaultRotationMigrated"] = True
+    if project.get("sourceKind") == "m3" and not project.get("m3AutoFitCamera"):
+        # The old M3 camera auto-fit was removed together with the VXL
+        # original-size camera change.  Restore fit framing for M3 and undo a
+        # legacy slider value that was pushed up only to compensate for the
+        # fixed camera (carrier.m3 was sitting at the old 16x maximum).
+        canvas = project.setdefault("canvas", {})
+        if float(canvas.get("modelScale", 1.0) or 1.0) >= 8.0:
+            canvas["modelScale"] = 1.0
+        project["m3AutoFitCamera"] = True
     ignored = project.get("ignoredMeshes")
     if not isinstance(ignored, list):
         ignored = []
@@ -875,7 +885,7 @@ def normalize_project(project: dict) -> dict:
         project["canvas"].setdefault(k, v)
     project["canvas"]["width"] = max(16, min(2048, int(project["canvas"]["width"])))
     project["canvas"]["height"] = max(16, min(2048, int(project["canvas"]["height"])))
-    project["canvas"]["modelScale"] = max(0.2, min(16.0, float(project["canvas"]["modelScale"])))
+    project["canvas"]["modelScale"] = max(0.2, min(64.0, float(project["canvas"]["modelScale"])))
     project["canvas"]["offsetX"] = int(project["canvas"].get("offsetX", 0))
     project["canvas"]["offsetY"] = int(project["canvas"].get("offsetY", 0))
     project["canvas"]["offsetZ"] = max(-4096.0, min(4096.0, float(project["canvas"].get("offsetZ", 0) or 0)))

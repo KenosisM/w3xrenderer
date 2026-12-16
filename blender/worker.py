@@ -2000,12 +2000,24 @@ class RenderWorker:
             fov = math.radians(float(cfg.get("fov", 100.389)))
             direction = Vector(cfg.get("direction", [0.0, 0.8660254, 0.5000016])).normalized()
             # RA2's camera is orthographic (the game is an isometric
-            # orthographic projection).  Keep the scene's fixed reference
-            # framing: 1.00x is the raw model scale, not an auto-fit to the
-            # model's bounding sphere.  The FOV/distance pair defines the
-            # original scene width at the target plane.
-            dist = max(1e-4, float(cfg.get("distance", 158.272)))
-            ortho_scale = 2.0 * dist * math.tan(fov / 2.0) / model_scale
+            # orthographic projection).  VXL/VOX keep the fixed scene-width
+            # framing (1.00x = original size).  M3 assets have arbitrary
+            # source unit scales, so restore the old fit-to-model framing for
+            # M3 only; model_scale remains a zoom multiplier around that fit.
+            if self.source_kind == "m3":
+                margin = float(canvas.get("margin", 1.12))
+                tan_h = math.tan(fov * 0.5)
+                tan_v = tan_h * max(1, h) / max(1, w)
+                limiting_half = min(fov * 0.5, math.atan(tan_v))
+                dist = max(radius, 0.001) * margin / (
+                    model_scale * max(math.sin(limiting_half), 1e-4)
+                )
+                ortho_scale = 2.0 * dist * math.tan(fov / 2.0)
+            else:
+                # Keep the scene's fixed reference framing: 1.00x is the raw
+                # model scale, not an auto-fit to the model's bounding sphere.
+                dist = max(1e-4, float(cfg.get("distance", 158.272)))
+                ortho_scale = 2.0 * dist * math.tan(fov / 2.0) / model_scale
             cam.data.type = "ORTHO"
             try:
                 cam.data.sensor_fit = "HORIZONTAL"

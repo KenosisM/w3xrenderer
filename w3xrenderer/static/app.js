@@ -19,7 +19,7 @@ const PREVIEW_BACKGROUNDS = { blue: "#0000FF", black: "#000000", magenta: "#FF00
 // exactly 1.0× = the raw model size; the left half covers shrinking and the
 // right half covers enlargement.  The camera is no longer auto-fitted.
 const MODEL_SCALE_MIN = 0.2;
-const MODEL_SCALE_MAX = 16;
+const MODEL_SCALE_MAX = 64;
 const MODEL_SCALE_SLIDER_MAX = 1000;
 function modelScaleToSlider(value) {
   const v = clamp(Number(value) || 1, MODEL_SCALE_MIN, MODEL_SCALE_MAX);
