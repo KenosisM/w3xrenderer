@@ -346,9 +346,19 @@ function populateContainerSelect() {
   const target = Array.from(sel.options).find(o => o.value === S.project.primaryContainerFile);
   if (target) sel.value = target.value;
 }
+function setSourcePathValue(path) {
+  const p = String(path || "").trim();
+  $("#sourcePath").value = p;
+  const btn = $("#sourcePathPicker");
+  const text = $("#sourcePathText");
+  if (!btn || !text) return;
+  btn.classList.toggle("empty", !p);
+  text.textContent = p || "点击选择源目录…";
+  btn.title = p ? "点击更换源目录：" + p : "点击选择源目录";
+}
 function updateSourceBar() {
   const p = S.project;
-  $("#sourcePath").value = p ? p.sourceDir : $("#sourcePath").value;
+  setSourcePathValue(p ? p.sourceDir : $("#sourcePath").value);
   $("#gameBadge").textContent = p ? (GAME_LABELS[p.game] || p.game || "—") : "";
   renderAssetTypeButtons();
   renderBaseSceneSelect(p ? p.baseScene : $("#baseSceneSelect").value);
@@ -358,7 +368,7 @@ function updateSourceBar() {
 async function scanProject(extra = {}) {
   if (S.scanning) return;
   const path = $("#sourcePath").value.trim();
-  if (!path) { toast("请填写源目录", true); return; }
+  if (!path) { toast("请选择源目录", true); return; }
   const baseScene = $("#baseSceneSelect").value || defaultBaseSceneForType(S.scanAssetType);
   if (!baseScene) { toast("无法确定基准场景", true, 7000); return; }
   S.scanning = true;
@@ -2982,7 +2992,7 @@ async function showDirBrowser(startPath) {
     if (choose) choose.onclick = () => {
       const p = container.dataset.current;
       if (!p) return;
-      $("#sourcePath").value = p;
+      setSourcePathValue(p);
       closeModal();
       scanProject();
     };
@@ -3035,8 +3045,7 @@ function bindEvents() {
   $("#btnAdjustPosition").onclick = openTopView;
   $("#btnAdjustHeight").onclick = openSideView;
   $("#btnRescan").onclick = () => scanProject();
-  $("#btnBrowse").onclick = () => showDirBrowser($("#sourcePath").value);
-  $("#sourcePath").addEventListener("keydown", e => { if (e.key === "Enter") scanProject(); });
+  $("#sourcePathPicker").onclick = () => showDirBrowser($("#sourcePath").value);
   $("#containerSelect").addEventListener("change", async e => {
     const opt = e.target.selectedOptions[0];
     if (!S.project || !opt) return;
@@ -3509,7 +3518,7 @@ async function init() {
     toast("读取设置失败：" + e.message, true, 7000);
   }
   const last = localStorage.getItem("w3x.lastPath");
-  if (last) $("#sourcePath").value = last;
+  if (last) setSourcePathValue(last);
   syncRightPanel();
   renderClipPanel();
   renderTimeline();

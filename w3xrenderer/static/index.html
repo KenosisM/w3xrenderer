@@ -28,8 +28,12 @@
 </header>
 
 <section class="sourcebar">
-  <label for="sourcePath">源目录</label>
-  <input id="sourcePath" class="path-input" placeholder="样例模型 akula" spellcheck="false">
+  <label for="sourcePathPicker">源目录</label>
+  <button id="sourcePathPicker" class="path-picker" type="button" title="点击选择源目录">
+    <span class="path-text" id="sourcePathText">点击选择源目录…</span>
+    <span class="path-icon">📁</span>
+  </button>
+  <input id="sourcePath" type="hidden">
   <label>SHP 类型</label>
   <div id="assetTypeGroup" class="segmented"></div>
   <label for="baseSceneSelect">基准场景</label>
@@ -37,7 +41,6 @@
   <label for="containerSelect">主容器</label>
   <select id="containerSelect" class="select wide"></select>
   <button class="btn small" id="btnRescan">重新扫描</button>
-  <button class="btn small" id="btnBrowse">打开目录…</button>
   <span class="badge" id="gameBadge"></span>
 </section>
 
@@ -90,7 +93,7 @@
           <div id="previewSpinner" class="spinner-overlay hidden"><div class="spinner"></div><span>渲染中…</span></div>
           <div id="emptyPreview" class="empty-preview">
             <div class="empty-title">还没有打开的模型</div>
-            <div>在上面填写源目录并点击“重新扫描”，或点击“打开目录…”。</div>
+        <div>点击上方“源目录”选择模型目录，选择后会自动扫描。</div>
           </div>
         </div>
       </div>

@@ -69,7 +69,19 @@ button { cursor: pointer; }
   display: flex; align-items: center; gap: 8px; padding: 8px 18px; min-height: 44px; flex-wrap: wrap;
 }
 .sourcebar label { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.sourcebar .path-input { flex: 1 1 360px; min-width: 260px; max-width: 540px; }
+.sourcebar .path-picker {
+  flex: 1 1 360px; min-width: 260px; max-width: 540px; min-height: 32px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 1px solid var(--border); border-radius: 5px; padding: 6px 8px;
+  background: #fff; text-align: left; cursor: pointer; overflow: hidden;
+}
+.sourcebar .path-picker:hover { border-color: #9fb0c4; background: #f8fafc; }
+.sourcebar .path-picker .path-text {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px;
+}
+.sourcebar .path-picker.empty .path-text { color: var(--muted); }
+.sourcebar .path-picker .path-icon { flex: none; font-size: 14px; }
 .path-input, .text, .num, .hex, .select {
   border: 1px solid var(--border); border-radius: 5px; padding: 6px 8px; background: #fff; min-width: 0;
 }
@@ -346,6 +358,6 @@ hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
   #tab-render, #tab-paint { grid-template-columns: 1fr; }
   .clip-panel, .right-panel { min-height: auto; }
   #tab-settings.active, .palette-layout { grid-template-columns: 1fr; }
-  .sourcebar .path-input { max-width: none; }
+  .sourcebar .path-picker { max-width: none; }
   .topbar { gap: 8px; overflow-x: auto; }
 }
