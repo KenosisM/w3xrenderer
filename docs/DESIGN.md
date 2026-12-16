@@ -109,6 +109,21 @@ FastAPI 本地服务（127.0.0.1）
 - M3 所属色使用 baseColor（`_diff`）贴图自带通道作为遮罩；项目字段 `m3HouseChannel` 默认 `A`，可选 `R/G/B/OFF`。Alpha 通道纯白表示不涂、非纯白按非白程度涂所属色（遮罩 `1 - Alpha`）；M3 默认混合为加色（`ADD`，对应 SC2 TeamColorDiffuseAdd），避免暗底把所属色乘暗；仍可切回 multiply/color。在 Blender 材质里用 MixRGB + 该通道因子改色；导出时另渲染 house mask pass，把该通道的屏幕覆盖写入 `groups/.../masks/`。
 - M3/glTF 的原生朝向与 W3X 参考相差 90°，`yaw_offset` 为 M3 额外加 90°，保证“整体朝向=↑”时第一个方向朝上；`sceneRotation` 仍是可叠加的手动朝向修正。
 
+### 2.3.1 直接 GLB 输入
+
+- 源目录含 `.glb`、且没有 `.w3x`/`.m3`/`.vxl`/`.vox` 等优先格式时，直接建 GLB 工程；只接受自包含 `.glb`，`.gltf` + 外部 `.bin` 暂不支持。
+- GLB 复制到工程工作目录并复用 M3 的 glTF 渲染路径（`sourceKind=m3`，`inputFormat=glb`）；动画、骨架、材质、炮塔自动拆分、house mask 和并行导出全部复用。
+- GLB 不自动搜索 SC2 `Textures`。`read_glb_material_textures()` 把每个 glTF 材质展开成 `textures` 条目，列出 diffuse/normal/emissive 通道；用户在“贴图绘制”中按材质/通道手动选文件（存为 `channel_overrides`），worker 加载时用这些文件替换对应材质 Image Texture。
+
+### 2.3.2 C&C 将军 W3D 输入
+
+- 源目录含 `.w3d`、且没有更高优先级格式时，建工程前先调用内置转换：
+  - Blender 后台脚本 `blender/w3d_to_w3x.py`；
+  - 随包插件 `bin/w3d-to-w3x/scripts/addons/io_mesh_w3d`（OpenSAGE.BlenderPlugin，LGPL-3.0）。
+- 每个 W3D 导入后按内容判断导出模式：有网格无动画 → `HM`（W3X 容器/骨架/网格）；只有动画 → `A`（W3X 动画）；两者都有 → `HAM`；只有骨架 → `H`。转换后的 `.w3x` 进入临时目录，再按现有 W3X 扫描/`prepare_work` 流程复制到工程工作目录。
+- 因而骨架/模型仍是“选容器”，动画仍是“选动作片”，贴图/遮罩/色盘/渲染全部复用 W3X 路径；工程标记 `inputFormat=w3d`、`game=cnc_gen`，`sourceDir` 保留原始 W3D 目录用于贴图查找。
+- W3D 贴图不自动套 SC2 贴图目录；转换后得到的 W3X 材质在“贴图绘制”里照常按 diffuse/normal/spec/emissive 通道手动选文件，缺失贴图不会阻塞工程创建。
+
 ### 2.4 RA2 VXL 输入
 
 - 源目录含 `.vxl`、且没有 `.w3x`/`.m3` 时进入 VXL 工程；多个 VXL 作为 `containers` 列在顶部主容器下拉里，可将 `containerFile` 传给 `/api/projects/scan` 选择具体文件。

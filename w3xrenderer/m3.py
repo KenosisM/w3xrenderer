@@ -19,6 +19,13 @@ def find_m3_files(source_dir: Path) -> list[Path]:
     )
 
 
+def find_glb_files(source_dir: Path) -> list[Path]:
+    return sorted(
+        (p for p in Path(source_dir).iterdir() if p.is_file() and p.suffix.lower() == ".glb"),
+        key=lambda p: p.name.lower(),
+    )
+
+
 def find_texture_dir(source_dir: Path) -> Path | None:
     """Find the SC2 asset-root Textures folder without a broad disk search."""
     cur = Path(source_dir).resolve()
@@ -150,3 +157,58 @@ def read_glb_turret_bones(path: Path) -> list[str]:
         selected.add(i)
         stack.extend(children.get(i) or [])
     return sorted(str(nodes[i].get("name") or i) for i in selected)
+
+
+def read_glb_material_textures(path: Path) -> list[dict]:
+    """List glTF materials as manual texture-override entries.
+
+    Direct GLB input cannot rely on SC2 texture-directory auto lookup; these
+    entries let the workbench show each material's diffuse/normal/emissive
+    channel and accept a manually selected file.
+    """
+    doc = _glb_json(Path(path))
+    images = doc.get("images") or []
+    textures = doc.get("textures") or []
+
+    def image_name_for(texture_info):
+        if not isinstance(texture_info, dict):
+            return ""
+        try:
+            source = int(textures[int(texture_info.get("index"))].get("source"))
+            image = images[source]
+        except (IndexError, TypeError, ValueError, KeyError):
+            return ""
+        name = str(image.get("name") or image.get("uri") or "")
+        return Path(name).name if name else ("image_%d" % source)
+
+    entries = []
+    used = set()
+    for i, material in enumerate(doc.get("materials") or []):
+        name = str(material.get("name") or ("material_%d" % i))
+        key = name
+        suffix = 2
+        while key in used:
+            key = "%s#%d" % (name, suffix)
+            suffix += 1
+        used.add(key)
+        pbr = material.get("pbrMetallicRoughness") or {}
+        entries.append({
+            "key": key,
+            "diffuse_name": image_name_for(pbr.get("baseColorTexture")),
+            "diffuse_path": "",
+            "normal_name": image_name_for(material.get("normalTexture")),
+            "normal_path": "",
+            "spec_name": "",
+            "spec_path": "",
+            "emissive_name": image_name_for(material.get("emissiveTexture")),
+            "emissive_path": "",
+            "alpha_path": "",
+            "recolor_name": "",
+            "recolor_path": "",
+            "mesh_ids": [],
+            "shader": "glTF",
+            "geometry_type": "",
+            "glb_material": name,
+            "manual_channels": ["diffuse", "normal", "emissive"],
+        })
+    return entries

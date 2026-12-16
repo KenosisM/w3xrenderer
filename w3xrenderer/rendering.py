@@ -273,6 +273,22 @@ def worker_script_path():
     return ROOT / "blender" / "worker.py"
 
 
+def _glb_texture_overrides(project: dict) -> dict:
+    if project.get("sourceKind") != "m3":
+        return {}
+    out = {}
+    for texture in project.get("textures") or []:
+        material = texture.get("glb_material") or texture.get("key")
+        channels = {}
+        for channel in ("diffuse", "normal", "emissive"):
+            path = channel_path(texture, channel)
+            if path and Path(path).is_file():
+                channels[channel] = path
+        if material and channels:
+            out[str(material)] = channels
+    return out
+
+
 def parallel_worker_count() -> int:
     cfg = load_app_config().get("render") or {}
     try:
@@ -291,6 +307,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
     mesh_ids = [m for m in all_mesh_ids if m not in ignored]
     if all_mesh_ids and not mesh_ids:
         raise BlenderError("所有模型部件都被忽略了")
+    glb_overrides = _glb_texture_overrides(project)
     load_key = (project.get("sourceKind", "w3x") + "|" + project.get("primaryContainer", "") +
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
@@ -302,7 +319,8 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 "|" + str(project.get("hd2dMode", "post")) +
                 "|" + _hd2d_post_style(project) +
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
-                "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
+                "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)) +
+                "|" + json.dumps(glb_overrides, sort_keys=True))
     with _WORKER_LOCK:
         if key in _WORKERS and _LOAD_KEYS.get(key) == load_key:
             w = _WORKERS[key]
@@ -336,6 +354,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
             payload["m3_auto_split_turret"] = bool(
                 project.get("m3AutoSplitTurret", True) and project.get("m3HasTurret", False)
             )
+            payload["glb_texture_overrides"] = glb_overrides
         elif source_kind in ("vxl", "vox"):
             if source_kind == "vox":
                 payload["vxl_file"] = str(work_dir / project["vxlFile"])

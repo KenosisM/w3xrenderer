@@ -1,8 +1,8 @@
 # SHP工厂
 
-W3X / M3 / VXL / VOX → Blender → RA2 SHP 本地工具。
+W3X / M3 / GLB / C&C 将军 W3D / VXL / VOX → Blender → RA2 SHP 本地工具。
 
-把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型、《星际争霸 2》的 M3 模型、红警 2 的 VXL 体素模型，以及 MagicaVoxel 的 VOX 模型，转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工具。
+把《红色警戒 3》/《命令与征服 3》/《命令与征服 4》的 W3X 模型、《星际争霸 2》的 M3 模型、直接 GLB/glTF 模型、《命令与征服：将军》的 W3D 模型、红警 2 的 VXL 体素模型，以及 MagicaVoxel 的 VOX 模型，转换成红警 2 使用的帧序列、调色盘、SHP 和序列 INI 的本地 Web 工具。
 
 完整界面和操作说明见 [README_WEB.md](README_WEB.md)，设计与实现记录见 [docs/DESIGN.md](docs/DESIGN.md)。
 
@@ -10,6 +10,8 @@ W3X / M3 / VXL / VOX → Blender → RA2 SHP 本地工具。
 
 - 扫描 W3X 模型目录，载入动画与贴图。
 - 扫描 SC2 M3 模型目录；每个 M3 动画拆成独立 clip 列在左侧，不自动猜动作类型。
+- 直接扫描 `.glb`：复用 M3 的 glTF 渲染路径；贴图允许按材质/通道手动选择文件。
+- 扫描 C&C 将军 `.w3d` 目录：内置 OpenSAGE Blender 插件（LGPL-3.0）先把 W3D 转成 W3X，模型/骨骼和动画转换后完全复用 W3X 渲染路径。
 - 扫描 RA2 VXL 模型目录（可选同名 HVA）；体素只生成外壳，并按同色/同法线合并成减面四边形网格。
 - 扫描 MagicaVoxel `.vox`；保留多部件场景图位置，把 RGB 按最近色映射到单位色盘后复用 VXL 渲染路径。
 - Blender 后台渲染正交相机帧，支持超采样、光照、模型朝向与画布平移；导出时可启动多个 Blender 进程并行用 GPU 渲染不同帧（设置页“并行渲染进程”，默认 2）。
@@ -26,7 +28,7 @@ W3X / M3 / VXL / VOX → Blender → RA2 SHP 本地工具。
 - Windows 10/11。
 - Python 3.10+。
 - Blender（在首次启动设置里指定可执行文件；当前按 5.3.0 验证）。
-- 原始 W3X / M3 / DDS / 贴图资源由使用者自行准备。
+- 原始 W3X / M3 / GLB / W3D / DDS / 贴图资源由使用者自行准备。
 
 Python 依赖：
 
@@ -35,6 +37,8 @@ pip install -r requirements.txt
 ```
 
 `ImageShaper.exe`、`MakeSKN.exe` 和 M3 转换器 `m3-to-glb.exe` 已随仓库放入 `bin/`；Blender 不随仓库分发。
+
+W3D→W3X 转换随包使用 [OpenSAGE.BlenderPlugin](https://github.com/TheSuperHackers/OpenSAGE.BlenderPlugin)（LGPL-3.0），许可证和说明在 `bin/w3d-to-w3x/`。
 
 ## 快速开始
 

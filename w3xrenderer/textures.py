@@ -107,6 +107,8 @@ def mask_path(project_id: str, texture_key: str, layer: str) -> Path:
 
 
 def layers_for_project(project: dict) -> list[str]:
+    if project.get("inputFormat") == "glb":
+        return []
     if project.get("assetType") == "building":
         kind = (project.get("building") or {}).get("kind", "normal")
         return ["house", "empty_damaged", "occupied_damaged"] if kind == "garrison" else ["house", "light", "heavy"]

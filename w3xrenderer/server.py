@@ -585,6 +585,7 @@ def api_textures(pid: str):
             "base_available": base is not None,
             "base_version": base_version,
             "channels": channels,
+            "manual_channels": t.get("manual_channels"),
             "layers": layers,
             "layer_labels": {k: tex.LAYER_LABELS.get(k, k) for k in allowed},
         })

@@ -5,7 +5,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const ASSET_LABELS = { vehicle: "坦克", infantry: "步兵", building: "建筑", air: "飞行器" };
-const GAME_LABELS = { ra2: "RA2", ra3: "RA3", cnc3: "C&C3", cnc4: "C&C4", sc2: "SC2", vox: "VOX", unknown: "未知" };
+const GAME_LABELS = { ra2: "RA2", ra3: "RA3", cnc3: "C&C3", cnc4: "C&C4", sc2: "SC2", glb: "GLB", cnc_gen: "Generals", vox: "VOX", unknown: "未知" };
 const LAYER_LABELS = { house: "所属色", light: "轻损", heavy: "重损", empty_damaged: "空受损", occupied_damaged: "进驻受损" };
 const LAYER_DESCS = {
   house: "只标记所属色区域；渲染时按正片叠底/颜色模式改色，底层纹理保留，最终写色盘 16–31。",
@@ -1477,7 +1477,7 @@ function renderPaintChannelList() {
     return;
   }
   const channels = tex.channels || {};
-  const order = ["diffuse", "normal", "spec", "emissive", "recolor"];
+  const order = tex.manual_channels || ["diffuse", "normal", "spec", "emissive", "recolor"];
   const entries = order.filter(k => channels[k]).map(k => [k, channels[k]]);
   if (!entries.length) {
     el.innerHTML = `<div class="empty">这个贴图没有可识别的通道。</div>`;

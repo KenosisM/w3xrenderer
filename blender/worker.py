@@ -985,6 +985,7 @@ class RenderWorker:
         self.radius = max(radius, 0.001)
         self.min_z = 0.0
         self.objects = [{"obj": obj, "mesh_id": obj.name} for obj in meshes]
+        self._apply_glb_texture_overrides(payload.get("glb_texture_overrides") or {})
         self._prepare_m3_materials(meshes)
         self._prepare_m3_house_materials(meshes)
 
@@ -1420,6 +1421,49 @@ class RenderWorker:
                 nt.links.new(alpha, mix.inputs[2])
                 nt.links.new(mix.outputs[0], em)
                 src["m3_emissive_alpha_fixed"] = True
+
+    def _apply_glb_texture_overrides(self, overrides: dict):
+        """Replace glTF material images with manually selected files."""
+        for material_name, channels in (overrides or {}).items():
+            material = bpy.data.materials.get(material_name)
+            if material is None or not material.use_nodes:
+                continue
+            nt = material.node_tree
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf is None:
+                continue
+            for channel, path in (channels or {}).items():
+                if not path or not Path(path).is_file():
+                    continue
+                if channel == "diffuse":
+                    socket = bsdf.inputs.get("Base Color")
+                    colorspace = "sRGB"
+                elif channel == "normal":
+                    socket = bsdf.inputs.get("Normal")
+                    colorspace = "Non-Color"
+                elif channel == "emissive":
+                    socket = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+                    colorspace = "sRGB"
+                else:
+                    continue
+                if socket is None or not socket.is_linked:
+                    continue
+                node = socket.links[0].from_node
+                seen = set()
+                while node is not None and node.type != "TEX_IMAGE" and node not in seen:
+                    seen.add(node)
+                    node = next(
+                        (inp.links[0].from_node for inp in node.inputs if inp.is_linked),
+                        None,
+                    )
+                if node is None or node.type != "TEX_IMAGE":
+                    continue
+                image = bpy.data.images.load(path, check_existing=True)
+                try:
+                    image.colorspace_settings.name = colorspace
+                except Exception:
+                    pass
+                node.image = image
 
     def _prepare_m3_house_materials(self, meshes):
         """Wire the SC2 texture's built-in channel in as the team-color mask."""

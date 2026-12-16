@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from . import m3 as m3src
 from . import palette as pal
 from . import vox as voxsrc
 from . import vxl as vxlsrc
+from . import w3d as w3dsrc
 from .scenes import default_scene_for, scene_ids
 from .core import (
     ROOT, analyze_container, choose_primary, container_score, data_root, find_texture,
@@ -193,30 +195,36 @@ def _m3_idle_index(animations: list[dict]) -> int | None:
 
 
 def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg: dict,
-                       pid: str, container_file: str | None, base_scene: str | None) -> dict:
-    files = m3src.find_m3_files(source_dir)
+                       pid: str, container_file: str | None, base_scene: str | None,
+                       direct_glb: bool = False) -> dict:
+    files = m3src.find_glb_files(source_dir) if direct_glb else m3src.find_m3_files(source_dir)
     if not files:
-        raise RuntimeError("no .m3 file found in " + str(source_dir))
+        raise RuntimeError(("no .glb file found in " if direct_glb else "no .m3 file found in ")
+                           + str(source_dir))
     primary_file = None
     if container_file:
         wanted = Path(container_file).name.lower()
         primary_file = next((f for f in files if f.name.lower() == wanted), None)
         if primary_file is None:
-            raise RuntimeError("selected .m3 file was not found: " + container_file)
+            raise RuntimeError("selected source file was not found: " + container_file)
     if primary_file is None:
         same_name = next((f for f in files if f.stem.lower() == source_dir.name.lower()), None)
         primary_file = same_name or files[0]
     stem = primary_file.stem
     work_dir = data_root() / "cache" / "work" / pid
-    m3_dir = work_dir / "m3"
+    m3_dir = work_dir / ("glb" if direct_glb else "m3")
     m3_dir.mkdir(parents=True, exist_ok=True)
-    glb_rel = Path("m3") / (stem + ".glb")
+    glb_rel = m3_dir.relative_to(work_dir) / (stem + ".glb")
     glb_path = work_dir / glb_rel
-    texture_dir = m3src.texture_dir_for(source_dir)
-    m3src.convert_m3(primary_file, glb_path, texture_dir=texture_dir)
+    if direct_glb:
+        shutil.copy2(primary_file, glb_path)
+    else:
+        texture_dir = m3src.texture_dir_for(source_dir)
+        m3src.convert_m3(primary_file, glb_path, texture_dir=texture_dir)
     animations = m3src.read_glb_animations(glb_path)
     turret_bones = m3src.read_glb_turret_bones(glb_path)
     has_turret = bool(turret_bones)
+    textures = m3src.read_glb_material_textures(glb_path) if direct_glb else []
     containers = [
         {"id": f.stem, "file": f.name, "hierarchy": f.stem}
         for f in files
@@ -265,9 +273,10 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "sourceDir": str(source_dir),
         "workDir": str(work_dir),
         "assetType": asset_type,
-        "game": "sc2",
+        "game": "glb" if direct_glb else "sc2",
+        "inputFormat": "glb" if direct_glb else "m3",
         "sourceKind": "m3",
-        "m3File": primary_file.name,
+        "m3File": "" if direct_glb else primary_file.name,
         "glbFile": glb_rel.as_posix(),
         "m3HouseChannel": "A",
         "primaryContainer": stem,
@@ -279,7 +288,8 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
             for a in animations
         ],
         "clips": clips,
-        "textures": [],
+        "textures": textures,
+        "manualTextures": bool(direct_glb),
         "ignoredMeshes": [],
         "masks": {},
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
@@ -592,9 +602,21 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
     cfg = load_app_config()
     pid = project_id_for(source_dir)
     m3_files = m3src.find_m3_files(source_dir)
+    glb_files = m3src.find_glb_files(source_dir)
+    w3d_files = w3dsrc.find_w3d_files(source_dir)
     vxl_files = _find_vxl_files(source_dir)
     vox_files = _find_vox_files(source_dir)
     has_w3x = any(p.is_file() and p.suffix.lower() == ".w3x" for p in source_dir.iterdir())
+    if glb_files and (
+        (container_file and Path(container_file).suffix.lower() == ".glb")
+        or (not has_w3x and not m3_files and not vxl_files and not vox_files
+            and not (container_file and Path(container_file).suffix.lower() in (".m3", ".vxl", ".vox")))
+    ):
+        return _create_m3_project(
+            source_dir, asset_type, name, cfg, pid,
+            container_file if container_file and Path(container_file).suffix.lower() == ".glb" else None,
+            base_scene, direct_glb=True,
+        )
     if vox_files and (
         (container_file and Path(container_file).suffix.lower() == ".vox")
         or (not has_w3x and not m3_files and not vxl_files)
@@ -607,7 +629,25 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
         return _create_vxl_project(source_dir, asset_type, name, cfg, pid, container_file, base_scene)
     if m3_files and ((container_file and Path(container_file).suffix.lower() == ".m3") or not has_w3x):
         return _create_m3_project(source_dir, asset_type, name, cfg, pid, container_file, base_scene)
-    scan = scan_asset_dir(source_dir)
+    use_w3d = bool(w3d_files) and (
+        (container_file and Path(container_file).suffix.lower() == ".w3d")
+        or (not has_w3x and not m3_files and not glb_files and not vxl_files and not vox_files)
+    )
+    scan_source = source_dir
+    warnings = []
+    input_format = "w3x"
+    if use_w3d:
+        converted_dir = data_root() / "cache" / "w3d_convert" / pid
+        if converted_dir.exists():
+            shutil.rmtree(converted_dir, ignore_errors=True)
+        converted_dir.mkdir(parents=True, exist_ok=True)
+        w3dsrc.convert_w3d_directory(source_dir, converted_dir)
+        scan_source = converted_dir
+        input_format = "w3d"
+        warnings.append("W3D files converted to W3X for the W3X render path")
+        if container_file and Path(container_file).suffix.lower() == ".w3d":
+            container_file = Path(container_file).with_suffix(".w3x").name
+    scan = scan_asset_dir(scan_source)
     primary = None
     if container_id or container_file:
         for c in scan["containers"]:
@@ -626,7 +666,10 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
 
     # Preprocess/copy into a project-private work directory.
     logs_dir = project_dir(pid)
-    work_dir, warnings = prepare_work(pid, source_dir, primary["file"], logs_dir=logs_dir)
+    work_dir, prep_warnings = prepare_work(
+        pid, scan_source, primary["file"], logs_dir=logs_dir,
+    )
+    warnings.extend(prep_warnings)
     work_file = work_dir / primary["file"]
     dirs = texture_search_dirs(source_dir, work_dir)
     analysis = analyze_container(work_file, primary["id"], dirs)
@@ -687,7 +730,8 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
         "workDir": str(work_dir),
         "assetType": asset_type,
         "sourceKind": "w3x",
-        "game": guess_game(source_dir),
+        "game": "cnc_gen" if use_w3d else guess_game(source_dir),
+        "inputFormat": input_format,
         "primaryContainer": primary["id"],
         "primaryContainerFile": primary["file"],
         "containers": scan["containers"],
