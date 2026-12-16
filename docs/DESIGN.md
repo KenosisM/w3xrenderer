@@ -108,6 +108,17 @@ FastAPI 本地服务（127.0.0.1）
 - M3 所属色使用 baseColor（`_diff`）贴图自带通道作为遮罩；项目字段 `m3HouseChannel` 默认 `A`，可选 `R/G/B/OFF`。Alpha 通道纯白表示不涂、非纯白按非白程度涂所属色（遮罩 `1 - Alpha`）；M3 默认混合为加色（`ADD`，对应 SC2 TeamColorDiffuseAdd），避免暗底把所属色乘暗；仍可切回 multiply/color。在 Blender 材质里用 MixRGB + 该通道因子改色，不写单独的 house mask 文件。
 - M3/glTF 的原生朝向与 W3X 参考相差 90°，`yaw_offset` 为 M3 额外加 90°，保证“整体朝向=↑”时第一个方向朝上；`sceneRotation` 仍是可叠加的手动朝向修正。
 
+### 2.4 RA2 VXL 输入
+
+- 源目录含 `.vxl`、且没有 `.w3x`/`.m3` 时进入 VXL 工程；多个 VXL 作为 `containers` 列在顶部主容器下拉里，可将 `containerFile` 传给 `/api/projects/scan` 选择具体文件。
+- `w3xrenderer/vxl.py` 按 CNCMaps 的 VXL/HVA 结构解析 header、section、body spans、tailer 和 HVA 矩阵；HVA 按 `frame * sections + section` 存储，矩阵为 3×4 行向量。
+- VXL 没有贴图。颜色使用 256 色 `.pal`（优先 `vxl_palette` 配置，其次 VXL 内嵌色盘）；索引 16–31 由 `apply_house_ramp(..., clear_reserved=False)` 更新，其他索引包含 240–255 都保持色盘原值。
+- 网格只生成外表面：相邻实体之间的面丢弃；在 2D slice 上按“同色 + 同 NormalIndex”做贪心矩形合并。保留 `NormalIndex` 是为了复现 VXLSE/3ds Max OBJ 流程中的逐体素光照法线；合并结果存入 Blender 自定义循环法线。
+- VXL 材质是一张 256×1 的色盘图（最近邻采样），每个四边形的 UV 指向其色盘索引；不生成贴图文件也不走 OBJ 中转。
+- 每个 VXL section 建一个 mesh 对象并挂在 `VXLRoot` 下；HVA 矩阵在渲染时写到 `matrix_basis`，顶点仍保留 section MinBounds；HVA 的位移按 `hva_multiplier * section.Scale` 缩放。
+- 相机和灯光来自 `config/base_scenes.json` 的 `vxl` 场景（从 `ra2 vxl  scene.max` 提取）；新 VXL 工程默认使用该场景。VXL 的 root 保留 Z 原点，X/Y 居中，便于与既有地板和方向系统复用。
+- VXL 的过程预览（draft）只渲染本体，不跑影子 pass；最终导出仍按 `includeShadows` 生成本体和影子。当 `assetType=air` 时，Worker 额外接收 Aircraft 基准场景的 shadow-light 描述，影子射线用该灯并随方向 rig 旋转；本体灯光仍然是 VXL 场景。
+
 ---
 
 ## 3. 运行目录与工程文件

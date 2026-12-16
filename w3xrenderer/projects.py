@@ -7,11 +7,12 @@ from pathlib import Path
 
 from . import m3 as m3src
 from . import palette as pal
+from . import vxl as vxlsrc
 from .scenes import default_scene_for, scene_ids
 from .core import (
     ROOT, analyze_container, choose_primary, container_score, data_root, find_texture,
     guess_game, load_app_config, prepare_work, project_id_for, scan_asset_dir,
-    texture_search_dirs,
+    resolve_config_path, texture_search_dirs,
 )
 from .sequence import order_clips
 
@@ -259,6 +260,128 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
     return project
 
 
+def _find_vxl_files(source_dir: Path) -> list[Path]:
+    return sorted(
+        [p for p in source_dir.iterdir() if p.is_file() and p.suffix.lower() == ".vxl"],
+        key=lambda p: p.name.lower(),
+    )
+
+
+def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg: dict,
+                        pid: str, container_file: str | None, base_scene: str | None) -> dict:
+    files = _find_vxl_files(source_dir)
+    if not files:
+        raise RuntimeError("no .vxl file found in " + str(source_dir))
+    primary_file = None
+    if container_file:
+        wanted = Path(container_file).name.lower()
+        primary_file = next((f for f in files if f.name.lower() == wanted), None)
+        if primary_file is None:
+            raise RuntimeError("selected .vxl file was not found: " + container_file)
+    if primary_file is None:
+        same_name = next((f for f in files if f.stem.lower() == source_dir.name.lower()), None)
+        primary_file = same_name or files[0]
+    stem = primary_file.stem
+    vxl_data = vxlsrc.read_vxl(primary_file)
+    hva_file = vxlsrc.find_hva_for(primary_file)
+    hva_data = vxlsrc.read_hva(hva_file) if hva_file is not None else None
+    frames = max(1, int(hva_data["frames"])) if hva_data else 1
+
+    house = cfg.get("defaults", {}).get("houseColor", "#7B2FD1")
+    configured = str(cfg.get("vxl_palette") or "").strip()
+    palette_path = resolve_config_path(configured) if configured else None
+    if palette_path is None or not palette_path.is_file():
+        embedded = vxl_data.get("embedded_palette") or b""
+        if any(embedded):
+            # Some VXL tools embed a 6-bit 256-colour palette.  The sample
+            # assets leave it zeroed; when present it is a useful fallback to
+            # an explicitly configured .pal file.
+            palette = []
+            for i in range(256):
+                palette.append([pal.clamp8(embedded[i * 3] * 255 / 63),
+                                pal.clamp8(embedded[i * 3 + 1] * 255 / 63),
+                                pal.clamp8(embedded[i * 3 + 2] * 255 / 63)])
+        else:
+            raise RuntimeError(
+                "VXL 需要色盘文件：请在设置里指定 vxl_palette（例如 unittem.pal）"
+            )
+    else:
+        palette = pal.read_pal(palette_path)
+    pal.apply_house_ramp(palette, house, clear_reserved=False)
+
+    if "vxl" in scene_ids():
+        base_scene = "vxl"
+    elif base_scene not in scene_ids():
+        base_scene = default_scene_for(asset_type)
+    directions = int(cfg.get("defaults", {}).get("directions", {}).get(asset_type, 32))
+    containers = [{"id": f.stem, "file": f.name, "hierarchy": f.stem} for f in files]
+    clip_id = "HVA" if hva_data else "Model"
+    clip = {
+        "uid": "vxl::%s::%s" % (stem, clip_id),
+        "file": hva_file.name if hva_file is not None else primary_file.name,
+        "id": clip_id,
+        "hierarchy": stem,
+        "frames": frames,
+        "fps": 30.0,
+        "matched": True,
+        "enabled": True,
+        "actionType": "",
+        "manualActionType": False,
+        "sourceStart": 0,
+        "sourceEnd": frames - 1,
+        "outputFrames": frames,
+        "rotation": 0.0,
+        "directionCount": None,
+        "offsetOverride": False,
+        "offsetX": 0,
+        "offsetY": 0,
+    }
+    work_dir = data_root() / "cache" / "work" / pid
+    work_dir.mkdir(parents=True, exist_ok=True)
+    project = {
+        "schemaVersion": 1,
+        "id": pid,
+        "name": name or source_dir.name,
+        "sourceDir": str(source_dir),
+        "workDir": str(work_dir),
+        "assetType": asset_type,
+        "game": "ra2",
+        "sourceKind": "vxl",
+        "vxlFile": primary_file.name,
+        "hvaFile": hva_file.name if hva_file is not None else "",
+        "hvaFrames": frames,
+        "vxlPalette": str(palette_path) if palette_path is not None else "",
+        "primaryContainer": stem,
+        "primaryContainerFile": primary_file.name,
+        "containers": containers,
+        "animations": [{"id": clip_id, "file": clip["file"], "hierarchy": stem,
+                        "frames": frames, "fps": 30.0}],
+        "clips": [clip],
+        "textures": [],
+        "ignoredMeshes": [],
+        "masks": {},
+        "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
+                   "offsetX": 0, "offsetY": 0},
+        "houseColor": house,
+        "houseBlend": "add",
+        "baseScene": base_scene,
+        "fullShadow": asset_type == "air",
+        "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
+        "rotationMode": cfg.get("defaults", {}).get("rotationMode", "free"),
+        "materials": {"normalMap": True, "specMap": True, "emissive": True},
+        "directions": directions,
+        "supersample": int(cfg.get("render", {}).get("supersample", 2)),
+        "building": {"kind": "normal", "workAnimations": []},
+        "palette": {"colors": palette, "houseBase": house, "extracted": False},
+        "output": {"baseName": stem, "includeShadows": True},
+        "warnings": [],
+        "createdAt": time.time(),
+        "updatedAt": time.time(),
+    }
+    save_project(project)
+    return project
+
+
 def create_project(source_dir: Path, asset_type: str, name: str | None = None,
                    container_file: str | None = None, container_id: str | None = None,
                    base_scene: str | None = None) -> dict:
@@ -270,7 +393,13 @@ def create_project(source_dir: Path, asset_type: str, name: str | None = None,
     cfg = load_app_config()
     pid = project_id_for(source_dir)
     m3_files = m3src.find_m3_files(source_dir)
+    vxl_files = _find_vxl_files(source_dir)
     has_w3x = any(p.is_file() and p.suffix.lower() == ".w3x" for p in source_dir.iterdir())
+    if vxl_files and (
+        (container_file and Path(container_file).suffix.lower() == ".vxl")
+        or (not has_w3x and not m3_files)
+    ):
+        return _create_vxl_project(source_dir, asset_type, name, cfg, pid, container_file, base_scene)
     if m3_files and ((container_file and Path(container_file).suffix.lower() == ".m3") or not has_w3x):
         return _create_m3_project(source_dir, asset_type, name, cfg, pid, container_file, base_scene)
     scan = scan_asset_dir(source_dir)
@@ -462,6 +591,8 @@ def normalize_project(project: dict) -> dict:
             if blend in ("", "multiply"):
                 blend = "add"
             project["m3HouseBlendMigrated"] = True
+        project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
+    elif project.get("sourceKind") == "vxl":
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
     else:
         project["houseBlend"] = blend if blend in ("multiply", "color") else "multiply"

@@ -125,7 +125,8 @@ def _run_target(target: PreviewCacheTarget, project: dict, clip: dict, direction
                 continue
         try:
             layers = rendering.render_preview_layers(
-                project, clip, direction, sf, True, house_on, None, quality="draft"
+                project, clip, direction, sf, project.get("sourceKind") != "vxl",
+                house_on, None, quality="draft"
             )
             data = rendering.preview_layers_payload(layers)
         except Exception as exc:

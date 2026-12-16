@@ -120,6 +120,7 @@ def api_settings():
             "imageshaper_exe": cfg.get("imageshaper_exe", "bin/ImageShaper/ImageShaper.exe"),
             "m3_to_glb_exe": cfg.get("m3_to_glb_exe", "bin/m3-to-glb/m3-to-glb.exe"),
             "m3_texture_dir": cfg.get("m3_texture_dir", ""),
+            "vxl_palette": cfg.get("vxl_palette", ""),
         "data_root": cfg.get("data_root", "data"),
         "output_root": cfg.get("output_root", "output"),
     }
@@ -157,6 +158,7 @@ def api_settings_paths(payload: dict = Body(...)):
     imageshaper = value_of("imageshaper_exe", "ImageShaper 可执行文件")
     m3_to_glb = value_of("m3_to_glb_exe", "M3 转换器")
     m3_texture_dir = value_of("m3_texture_dir", "SC2 贴图目录", required=False)
+    vxl_palette = value_of("vxl_palette", "VXL 色盘文件", required=False)
     data_dir = value_of("data_root", "数据目录", required=False) or "data"
     output_dir = value_of("output_root", "输出目录", required=False) or "output"
     for key, label, raw in (
@@ -187,6 +189,10 @@ def api_settings_paths(payload: dict = Body(...)):
             m3_texture_path = resolve_config_path(m3_texture_dir)
             if not m3_texture_path.is_dir():
                 raise HTTPException(400, f"SC2 贴图目录不存在：{m3_texture_path}")
+        if vxl_palette:
+            vxl_palette_path = resolve_config_path(vxl_palette)
+            if not vxl_palette_path.is_file():
+                raise HTTPException(400, f"VXL 色盘文件不存在：{vxl_palette_path}")
 
     old = load_app_config()
     old_blender = str(resolve_config_path(old.get("blender", ""))) if old.get("blender") else ""
@@ -199,7 +205,8 @@ def api_settings_paths(payload: dict = Body(...)):
             "makeskn_exe": makeskn,
                 "imageshaper_exe": imageshaper,
                 "m3_to_glb_exe": m3_to_glb,
-                "m3_texture_dir": m3_texture_dir,
+                    "m3_texture_dir": m3_texture_dir,
+                    "vxl_palette": vxl_palette,
             "data_root": data_dir,
             "output_root": output_dir,
             "setupComplete": True,
@@ -305,7 +312,7 @@ def api_project(pid: str):
 @app.get("/api/projects/{pid}/parts")
 def api_project_parts(pid: str):
     p = _load(pid)
-    if p.get("sourceKind") == "m3":
+    if p.get("sourceKind") in ("m3", "vxl"):
         return {"parts": [], "ignoredMeshes": p.get("ignoredMeshes") or []}
     work_file = Path(p["workDir"]) / p.get("primaryContainerFile", "")
     if not work_file.is_file():
@@ -330,7 +337,8 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     p = deep_merge(p, patch)
     normalize_project(p)
     if p.get("houseColor") != before_house:
-        pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"])
+        pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
+                             clear_reserved=p.get("sourceKind") != "vxl")
         p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
     preview_cache.cancel(pid)
@@ -344,6 +352,11 @@ def api_preview(pid: str, payload: dict = Body(default={})):
     house_on = bool(payload.get("houseOn", True))
     no_cache = bool(payload.get("noCache", False))
     quality = "final" if payload.get("quality") == "final" else "draft"
+    if p.get("sourceKind") == "vxl" and quality != "final":
+        # VXL uses a different lighting rig and dense voxel meshes; keep the
+        # interactive preview body-only.  The final export still renders the
+        # dedicated shadow frames.
+        include_shadow = False
     if quality == "final":
         # A final single-frame request must not sit behind the background
         # whole-animation cache.  The cache is disposable; cancel it first.
@@ -642,6 +655,8 @@ def _custom_palette_parts(project: dict):
 def api_palette_extract(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
     try:
+        if p.get("sourceKind") == "vxl":
+            raise ValueError("VXL 没有贴图，颜色来自色盘文件；不支持从贴图取色")
         asset = p.get("assetType")
         clip = None if asset == "building" else (get_clip(p, payload.get("clipUid")) or idle_clip(p))
         if asset != "building" and clip is None:
@@ -712,7 +727,8 @@ def api_palette_export(pid: str):
 def api_housecolor(pid: str, payload: dict = Body(...)):
     p = _load(pid)
     p["houseColor"] = payload.get("houseColor", "#7B2FD1")
-    pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"])
+    pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
+                         clear_reserved=p.get("sourceKind") != "vxl")
     p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
     return {"project": p}

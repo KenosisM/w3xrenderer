@@ -230,6 +230,7 @@ def get_worker(project: dict) -> BlenderWorker:
         raise BlenderError("所有模型部件都被忽略了")
     load_key = (project.get("sourceKind", "w3x") + "|" + project.get("primaryContainer", "") +
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
+                "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)))
     with _WORKER_LOCK:
         if pid in _WORKERS and _LOAD_KEYS.get(pid) == load_key:
@@ -259,6 +260,15 @@ def get_worker(project: dict) -> BlenderWorker:
         }
         if source_kind == "m3":
             payload["glb_file"] = str(work_dir / project["glbFile"])
+        elif source_kind == "vxl":
+            payload["vxl_file"] = str(Path(project["sourceDir"]) / project["vxlFile"])
+            if project.get("hvaFile"):
+                payload["hva_file"] = str(Path(project["sourceDir"]) / project["hvaFile"])
+            payload["vxl_palette"] = project.get("palette", {}).get("colors") or []
+            if str(project.get("assetType") or "").lower() == "air":
+                # VXL body lighting is its own scene; aircraft shadow ticks
+                # use the dedicated Aircraft scene's shadow light.
+                payload["shadow_scene_preset"] = worker_scene_payload("air")
         w.call("load", payload, timeout=180)
         _WORKERS[pid] = w
         _LOAD_KEYS[pid] = load_key
@@ -373,6 +383,7 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "house_blend": project.get("houseBlend", "multiply"),
         "house_color_on": bool(house_color_on),
         "m3_house_channel": project.get("m3HouseChannel", "A"),
+        "vxl_palette": project.get("palette", {}).get("colors") or [],
     }
 
 
@@ -394,6 +405,8 @@ def render_single_raw(project, material_map, clip, direction_index, source_frame
     if clip:
         if project.get("sourceKind") == "m3":
             anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
+        elif project.get("sourceKind") == "vxl":
+            anim = {"frame": int(source_frame)}
         elif clip.get("file"):
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     payload = _render_payload(project, clip, material_map, anim, direction_index, kind, output,
@@ -419,6 +432,8 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
     if clip:
         if project.get("sourceKind") == "m3":
             anim = {"action": clip.get("id", ""), "frame": int(source_frame)}
+        elif project.get("sourceKind") == "vxl":
+            anim = {"frame": int(source_frame)}
         elif clip.get("file"):
             anim = {"file": str(work_dir / clip["file"]), "frame": int(source_frame)}
     body = _render_payload(
@@ -450,7 +465,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
     cached: it is a positioning tool, not part of the animation preview cache.
     """
     material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
-    if not material_map and project.get("sourceKind") != "m3":
+    if not material_map and project.get("sourceKind") not in ("m3", "vxl"):
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
     pid = project["id"]
     cache = data_root() / "cache" / "previews" / pid
@@ -547,7 +562,7 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
     raw_body = cache / f"{tag}_body_raw.png"
     raw_shadow = cache / f"{tag}_shadow_raw.png"
     mat = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
-    if not mat and project.get("sourceKind") != "m3":
+    if not mat and project.get("sourceKind") not in ("m3", "vxl"):
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
     if include_shadow:
         render_pair_raw(

@@ -58,14 +58,16 @@ def house_ramp(hex_color: str, count: int = 16) -> list[list[int]]:
     return out
 
 
-def apply_house_ramp(palette: list[list[int]], hex_color: str) -> list[list[int]]:
+def apply_house_ramp(palette: list[list[int]], hex_color: str,
+                     clear_reserved: bool = True) -> list[list[int]]:
     ramp = house_ramp(hex_color)
     for i, c in enumerate(ramp):
         palette[HOUSE_START + i] = c
-    palette[TRANSPARENT_INDEX] = [0, 0, 0]
-    # Leave the emissive slots reserved until an emissive pass is wired in.
-    for i in range(EMISSIVE_START, EMISSIVE_END + 1):
-        palette[i] = [0, 0, 0]
+    if clear_reserved:
+        palette[TRANSPARENT_INDEX] = [0, 0, 0]
+        # Leave the emissive slots reserved until an emissive pass is wired in.
+        for i in range(EMISSIVE_START, EMISSIVE_END + 1):
+            palette[i] = [0, 0, 0]
     return palette
 
 

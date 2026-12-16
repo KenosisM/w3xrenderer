@@ -144,6 +144,55 @@
         }
       ],
       "shadowLight": "投影灯01"
+    },
+    "vxl": {
+      "label": "VXL 基准 · ra2 vxl scene",
+      "source": "ra2 vxl  scene.max",
+      "camera": {
+        "direction": [
+          0.0,
+          -0.866024,
+          0.500002
+        ],
+        "distance": 158.272,
+        "fov": 83.9744
+      },
+      "lights": [
+        {
+          "name": "基本光照",
+          "direction": [
+            -0.707108,
+            -0.70711,
+            0.0
+          ],
+          "multiplier": 2.7,
+          "body": true,
+          "shadow": false
+        },
+        {
+          "name": "投影灯",
+          "direction": [
+            -0.555722,
+            -0.228565,
+            0.799331
+          ],
+          "multiplier": 0.1,
+          "body": true,
+          "shadow": true
+        },
+        {
+          "name": "Direct001",
+          "direction": [
+            0.501104,
+            -0.501104,
+            0.705542
+          ],
+          "multiplier": 1.0,
+          "body": true,
+          "shadow": false
+        }
+      ],
+      "shadowLight": "投影灯"
     }
   }
 }

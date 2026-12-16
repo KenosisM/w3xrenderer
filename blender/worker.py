@@ -25,6 +25,10 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 MARK = "@@W3X@@"
 NS_URI = "uri:ea.com:eala:asset"
 NS = "{%s}" % NS_URI
@@ -40,6 +44,10 @@ def local(tag: str) -> str:
 
 def txt(el) -> str:
     return (el.text or "").strip()
+
+
+def srgb_to_linear(v: float) -> float:
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
 
 
 def fattr(el, name, default=0.0):
@@ -305,6 +313,11 @@ class RenderWorker:
         self.m3_action_owners = []
         self.m3_house_nodes = []
         self.m3_root = None
+        self.vxl_sections = []
+        self.vxl_root = None
+        self.vxl_palette_image = None
+        self.vxl_material = None
+        self.shadow_ray_override_base = None
 
     # -- scene setup -------------------------------------------------------
     def _clear_scene(self):
@@ -324,6 +337,11 @@ class RenderWorker:
         self.m3_action_owners = []
         self.m3_house_nodes = []
         self.m3_root = None
+        self.vxl_sections = []
+        self.vxl_root = None
+        self.vxl_palette_image = None
+        self.vxl_material = None
+        self.shadow_ray_override_base = None
         self.loaded = False
 
     def _setup_world_and_lights(self, lighting: dict, scene_preset=None):
@@ -409,6 +427,8 @@ class RenderWorker:
 
     def _shadow_ray_direction(self):
         """Direction of the selected shadow light's rays (local -Z of a Sun)."""
+        if self.shadow_ray_override_base is not None:
+            return (Matrix.Rotation(self.rig_orbit, 3, "Z") @ self.shadow_ray_override_base).normalized()
         if not self.lights:
             return Vector((0.0, 0.0, -1.0))
         idx = max(0, min(len(self.lights) - 1, int(self.shadow_light_index)))
@@ -453,12 +473,12 @@ class RenderWorker:
         verts_chunks = []
         tris_chunks = []
         offset = 0
-        depsgraph = bpy.context.evaluated_depsgraph_get() if self.source_kind == "m3" else None
+        depsgraph = bpy.context.evaluated_depsgraph_get() if self.source_kind in ("m3", "vxl") else None
         for rec in self.objects:
             obj = rec["obj"]
             if obj.hide_render:
                 continue
-            if self.source_kind == "m3":
+            if self.source_kind in ("m3", "vxl"):
                 eo = obj.evaluated_get(depsgraph)
                 em = eo.to_mesh()
                 em.calc_loop_triangles()
@@ -576,6 +596,8 @@ class RenderWorker:
         self.source_kind = payload.get("source_kind") or "w3x"
         if self.source_kind == "m3":
             return self._load_glb(payload, t0)
+        if self.source_kind == "vxl":
+            return self._load_vxl(payload, t0)
         self.container_file = Path(payload["container_file"])
         wanted = payload.get("container_id") or ""
         only_ids = set(payload.get("mesh_ids") or [])
@@ -727,6 +749,16 @@ class RenderWorker:
                 mesh.shade_flat()
 
         self._setup_world_and_lights(self.light_cfg, self.scene_preset)
+        shadow_preset = payload.get("shadow_scene_preset") or None
+        if shadow_preset:
+            spec_lights = shadow_preset.get("lights") or []
+            si = max(0, min(len(spec_lights) - 1, int(shadow_preset.get("shadow_light", 0))))
+            if spec_lights:
+                # The shadow pass may intentionally use a different scene
+                # (e.g. VXL body + Aircraft shadow for air units).  Only the
+                # shadow light ray is needed; body lights stay from the VXL
+                # scene.
+                self.shadow_ray_override_base = -Vector(spec_lights[si].get("direction", [0.0, 0.0, 1.0])).normalized()
         self._capture_light_rig()
         self._setup_camera_lights()
         # Objects were created before the root empties existed; attach them now
@@ -872,6 +904,156 @@ class RenderWorker:
                        "center": [0.0, 0.0, 0.0], "radius": self.radius},
             "elapsed_sec": time.time() - t0,
         }
+
+    def _set_vxl_palette(self, colors):
+        image = self.vxl_palette_image
+        if image is None:
+            return
+        arr = np.zeros((256, 4), dtype=np.float32)
+        for i, color in enumerate(list(colors or [])[:256]):
+            if not color or len(color) < 3:
+                continue
+            arr[i, 0] = srgb_to_linear(max(0.0, min(255.0, float(color[0]))) / 255.0)
+            arr[i, 1] = srgb_to_linear(max(0.0, min(255.0, float(color[1]))) / 255.0)
+            arr[i, 2] = srgb_to_linear(max(0.0, min(255.0, float(color[2]))) / 255.0)
+            arr[i, 3] = 1.0
+        image.pixels.foreach_set(arr.ravel())
+        image.update()
+
+    def _make_vxl_material(self):
+        image = bpy.data.images.new("VXL_Palette", width=256, height=1, alpha=False)
+        image.colorspace_settings.name = "Non-Color"
+        self.vxl_palette_image = image
+        mat = bpy.data.materials.new("VXL_PaletteMaterial")
+        mat.use_nodes = True
+        mat.use_backface_culling = False
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        tex.interpolation = "Closest"
+        tex.extension = "EXTEND"
+        tex.label = "VXL palette"
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Roughness"].default_value = 0.62
+        bsdf.inputs["Metallic"].default_value = 0.0
+        try:
+            bsdf.inputs["Specular IOR Level"].default_value = 0.3
+        except Exception:
+            pass
+        self.vxl_material = mat
+        return mat
+
+    def _load_vxl(self, payload: dict, t0: float):
+        from w3xrenderer import vxl as vxlsrc
+
+        self.source_kind = "vxl"
+        vxl_path = Path(payload["vxl_file"])
+        if not vxl_path.is_file():
+            raise RuntimeError("VXL file not found: " + str(vxl_path))
+        vxl_data = vxlsrc.read_vxl(vxl_path)
+        hva_data = None
+        hva_path = payload.get("hva_file") or ""
+        if hva_path:
+            hp = Path(hva_path)
+            if hp.is_file():
+                hva_data = vxlsrc.read_hva(hp)
+        self.scene.render.fps = 30
+        material = self._make_vxl_material()
+        self._set_vxl_palette(payload.get("vxl_palette") or [])
+        scene = self.scene
+        self.vxl_root = bpy.data.objects.new("VXLRoot", None)
+        scene.collection.objects.link(self.vxl_root)
+        point_sets = []
+        for section in vxl_data.get("sections", []):
+            mesh_data = vxlsrc.build_section_mesh(section)
+            if not mesh_data["quads"]:
+                continue
+            mesh = bpy.data.meshes.new("VXL_%d" % section["index"])
+            mesh.from_pydata(mesh_data["vertices"], [], mesh_data["quads"])
+            mesh.update(calc_edges=True)
+            uv_layer = mesh.uv_layers.new(name="UVMap")
+            for poly, color_index in zip(mesh.polygons, mesh_data["colors"]):
+                u = (int(color_index) + 0.5) / 256.0
+                for li in poly.loop_indices:
+                    uv_layer.data[li].uv = (u, 0.5)
+            mesh.materials.append(material)
+            mesh.shade_smooth()
+            loop_normals = []
+            for normal in mesh_data["normals"]:
+                loop_normals.extend([tuple(normal)] * 4)
+            try:
+                mesh.normals_split_custom_set(loop_normals)
+            except Exception:
+                pass
+            obj = bpy.data.objects.new("VXL_%d" % section["index"], mesh)
+            scene.collection.objects.link(obj)
+            obj.parent = self.vxl_root
+            mesh_id = "section_%d" % section["index"]
+            self.objects.append({"obj": obj, "mesh_id": mesh_id})
+            raw_hva = None
+            if hva_data and section["index"] < hva_data.get("section_count", 0):
+                raw_hva = hva_data["matrices"][:, section["index"], :]
+            self.vxl_sections.append({
+                "obj": obj,
+                "mesh_id": mesh_id,
+                "hva_raw": raw_hva,
+                "hva_multiplier": float(section.get("hva_multiplier", 1.0)),
+                "scale": list(mesh_data.get("scale") or [1.0, 1.0, 1.0]),
+            })
+            point_sets.append(np.asarray(mesh_data["vertices"], dtype=np.float32))
+        if not self.objects:
+            raise RuntimeError("no renderable VXL sections in " + str(vxl_path))
+        points = np.concatenate(point_sets, axis=0)
+        lo = points.min(axis=0)
+        hi = points.max(axis=0)
+        center = (lo + hi) * 0.5
+        radius = float(np.linalg.norm(points - center, axis=1).max())
+        self.vxl_root.location = Vector((-float(center[0]), -float(center[1]), 0.0))
+        self.center = Vector((0.0, 0.0, 0.0))
+        self.radius = max(radius, 0.001)
+        self.min_z = 0.0
+        self._setup_world_and_lights(self.light_cfg, self.scene_preset)
+        self._capture_light_rig()
+        self._setup_camera_lights()
+        self.vxl_root.parent = self.rot_root
+        self._setup_render_common()
+        self.loaded = True
+        return {
+            "container_id": payload.get("container_id", ""),
+            "hierarchy": payload.get("container_id", ""),
+            "mesh_ids": [r["mesh_id"] for r in self.objects],
+            "sections": len(self.vxl_sections),
+            "quads": sum(len(s["obj"].data.polygons) for s in self.vxl_sections),
+            "bounds": {
+                "min": [float(lo[0] - center[0]), float(lo[1] - center[1]), float(lo[2])],
+                "max": [float(hi[0] - center[0]), float(hi[1] - center[1]), float(hi[2])],
+                "center": [0.0, 0.0, 0.0],
+                "radius": self.radius,
+            },
+            "elapsed_sec": time.time() - t0,
+        }
+
+    def _apply_vxl_frame(self, frame: int):
+        for rec in self.vxl_sections:
+            obj = rec["obj"]
+            raw = rec.get("hva_raw")
+            if raw is None or len(raw) == 0:
+                obj.matrix_basis = Matrix.Identity(4)
+                continue
+            index = max(0, min(len(raw) - 1, int(frame)))
+            h = raw[index]
+            mult = float(rec.get("hva_multiplier", 1.0))
+            scale = rec.get("scale") or [1.0, 1.0, 1.0]
+            obj.matrix_basis = Matrix((
+                (float(h[0]), float(h[1]), float(h[2]), float(h[3]) * mult * scale[0]),
+                (float(h[4]), float(h[5]), float(h[6]), float(h[7]) * mult * scale[1]),
+                (float(h[8]), float(h[9]), float(h[10]), float(h[11]) * mult * scale[2]),
+                (0.0, 0.0, 0.0, 1.0),
+            ))
+        bpy.context.view_layer.update()
 
     def _prepare_m3_materials(self, meshes):
         """Use SC2 emissive masks correctly in glTF materials.
@@ -1770,7 +1952,10 @@ class RenderWorker:
         out.parent.mkdir(parents=True, exist_ok=True)
 
         # material visibility + material creation
-        if self.source_kind == "m3":
+        if self.source_kind == "vxl":
+            self._set_vxl_palette(payload.get("vxl_palette") or [])
+            self._apply_vxl_frame(int(animation.get("frame", 0)) if animation else 0)
+        elif self.source_kind == "m3":
             self._apply_m3_house_color(payload)
             if animation and animation.get("action"):
                 self._apply_m3_action(str(animation["action"]), int(animation.get("frame", 0)))
