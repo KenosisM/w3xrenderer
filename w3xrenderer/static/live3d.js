@@ -1,0 +1,245 @@
+import * as THREE from "three";
+import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
+
+const canvas = document.getElementById("live3DCanvas");
+const renderer = canvas ? new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }) : null;
+if (renderer) {
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+}
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 1000);
+const ambient = new THREE.HemisphereLight(0xffffff, 0x30343a, 2.2);
+scene.add(ambient);
+const key = new THREE.DirectionalLight(0xffffff, 2.4);
+key.position.set(4, 6, 5);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xbfd2ff, 1.0);
+fill.position.set(-5, 2, -4);
+scene.add(fill);
+
+const loader = new GLTFLoader();
+const textureLoader = new THREE.TextureLoader();
+let model = null;
+let modelGroup = null;
+let materialByName = new Map();
+let meshByName = new Map();
+let currentId = "";
+let currentProject = null;
+let userYaw = 0;
+let userPitch = 0;
+let distanceScale = 1;
+let drag = null;
+let textureToken = 0;
+const modelRadius = { value: 1 };
+const modelCenter = new THREE.Vector3();
+const meshKey = value => String(value || "").replace(/[^A-Za-z0-9]/g, "");
+
+function liveState() {
+  return window.SHP_STATE || null;
+}
+function resize() {
+  if (!renderer || !canvas) return;
+  const w = Math.max(1, canvas.clientWidth);
+  const h = Math.max(1, canvas.clientHeight);
+  const ratio = renderer.getPixelRatio();
+  const pw = Math.round(w * ratio), ph = Math.round(h * ratio);
+  if (canvas.width !== pw || canvas.height !== ph) {
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+}
+function disposeModel() {
+  if (!modelGroup) return;
+  scene.remove(modelGroup);
+  modelGroup.traverse(obj => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        for (const value of Object.values(mat)) {
+          if (value && value.isTexture) value.dispose();
+        }
+        mat.dispose();
+      }
+    }
+  });
+  modelGroup = null;
+  model = null;
+  materialByName = new Map();
+  meshByName = new Map();
+}
+async function load(project) {
+  const kind = project?.sourceKind || "w3x";
+  if (!project || !project.id ||
+      !(project.glbFile || kind === "w3x") || !renderer) return false;
+  if (currentId === project.id && modelGroup) {
+    currentProject = project;
+    await refreshTextures();
+    return true;
+  }
+  currentId = project.id;
+  currentProject = project;
+  userYaw = 0;
+  userPitch = 0;
+  distanceScale = 1;
+  disposeModel();
+  const gltf = await loader.loadAsync(`/api/projects/${encodeURIComponent(project.id)}/model.glb?v=${Date.now()}`);
+  model = gltf.scene;
+  modelGroup = new THREE.Group();
+  const box = new THREE.Box3().setFromObject(model);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  model.position.sub(center);
+  modelGroup.add(model);
+  scene.add(modelGroup);
+  modelCenter.set(0, 0, 0);
+  modelRadius.value = Math.max(size.x, size.y, size.z, 1) * 0.5;
+  materialByName = new Map();
+  meshByName = new Map();
+  model.traverse(obj => {
+    if (!obj.isMesh) return;
+    if (obj.name) meshByName.set(meshKey(obj.name), obj);
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (mat && mat.name) materialByName.set(mat.name, mat);
+      if (mat) {
+        // Embedded M3 emissive/normal maps are often DDS, which WebGL cannot
+        // decode.  Leaving a white emissive factor would blow the whole model
+        // out to a white silhouette in the live viewport.
+        if (mat.emissive) mat.emissive.setRGB(0, 0, 0);
+        mat.emissiveMap = null;
+        mat.needsUpdate = true;
+      }
+    }
+  });
+  await refreshTextures();
+  window.dispatchEvent(new CustomEvent("live3d-loaded"));
+  return true;
+}
+async function refreshTextures() {
+  const state = liveState();
+  const project = state?.project || currentProject;
+  if (!project || !modelGroup || !project.id) return;
+  const token = ++textureToken;
+  let data;
+  try {
+    data = await fetch(`/api/projects/${encodeURIComponent(project.id)}/textures`).then(r => {
+      if (!r.ok) throw new Error("texture list failed");
+      return r.json();
+    });
+  } catch (e) {
+    return;
+  }
+  const stateName = project.assetType === "building"
+    ? (state?.buildingState || "normal")
+    : "normal";
+  for (const tex of data.textures || []) {
+    const names = [];
+    if (tex.glb_material) names.push(tex.glb_material);
+    else {
+      names.push(tex.key);
+      for (const meshId of tex.mesh_ids || []) names.push("W3X_" + meshId);
+    }
+    try {
+      const url = `/api/projects/${encodeURIComponent(project.id)}/textures/${encodeURIComponent(tex.key)}/composite/${encodeURIComponent(stateName)}?v=${Date.now()}`;
+      const image = await textureLoader.loadAsync(url);
+      if (token !== textureToken) return;
+      image.colorSpace = THREE.SRGBColorSpace;
+      for (const materialName of names) {
+        const mat = materialByName.get(materialName);
+        if (!mat) continue;
+        if (mat.map) mat.map.dispose();
+        mat.map = image;
+        mat.needsUpdate = true;
+      }
+      // W3X meshes exported from Blender can lose their material slots.  Bind
+      // the composite diffuse by mesh id as a fallback so the live preview is
+      // textured even without GLB materials.
+      for (const meshId of tex.mesh_ids || []) {
+        const object = meshByName.get(meshKey(meshId));
+        if (!object) continue;
+        let mat = object.material && !Array.isArray(object.material) ? object.material : null;
+        if (!mat) {
+          mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.0 });
+          object.material = mat;
+        }
+        if (mat.map) mat.map.dispose();
+        mat.map = image;
+        mat.needsUpdate = true;
+        if (mat.name) materialByName.set(mat.name, mat);
+      }
+    } catch (e) {
+      // Material without a readable diffuse stays as the GLB default.
+    }
+  }
+}
+function render() {
+  if (!renderer) return;
+  resize();
+  const state = liveState();
+  const project = state?.project || currentProject;
+  if (modelGroup && project) {
+    const deg = Math.PI / 180;
+    modelGroup.rotation.order = "XYZ";
+    modelGroup.rotation.set(
+      (Number(project.modelRotationX) || 0) * deg,
+      (Number(project.modelRotationY) || 0) * deg,
+      (Number(project.modelRotationZ) || 0) * deg,
+    );
+    const directionCount = project.assetType === "building"
+      ? 8
+      : Math.max(1, Number(project.directions) || 8);
+    const directionYaw = -((Number(state?.directionIndex) || 0) * Math.PI * 2) / directionCount;
+    const sceneYaw = (Number(project.sceneRotation) || 0) * deg;
+    const azimuth = -0.65 + userYaw + directionYaw + sceneYaw;
+    const polar = Math.max(0.08, Math.min(1.45, 0.72 + userPitch));
+    const radius = Math.max(1, modelRadius.value) * 3.2 * distanceScale;
+    camera.position.set(
+      Math.sin(azimuth) * Math.cos(polar) * radius,
+      Math.sin(polar) * radius,
+      Math.cos(azimuth) * Math.cos(polar) * radius,
+    );
+    camera.lookAt(0, 0, 0);
+  }
+  renderer.render(scene, camera);
+}
+
+if (canvas) {
+  canvas.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    userYaw -= dx * 0.006;
+    userPitch = Math.max(-0.64, Math.min(0.73, userPitch + dy * 0.006));
+  });
+  canvas.addEventListener("pointerup", () => { drag = null; });
+  canvas.addEventListener("pointercancel", () => { drag = null; });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    distanceScale = Math.max(0.25, Math.min(5, distanceScale * (e.deltaY > 0 ? 1.12 : 0.89)));
+  }, { passive: false });
+}
+
+window.Live3D = {
+  isReady: true,
+  load,
+  refreshTextures,
+  screenshot() {
+    if (!renderer) return "";
+    renderer.render(scene, camera);
+    return canvas.toDataURL("image/png");
+  },
+};
+window.dispatchEvent(new CustomEvent("live3d-ready"));
+renderer?.setAnimationLoop(render);

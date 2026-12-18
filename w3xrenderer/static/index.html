@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SHP工厂</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
+  <script type="module" src="/static/live3d.js"></script>
 </head>
 <body>
 <header class="topbar">
@@ -57,6 +59,7 @@
       <div class="preview-toolbar">
         <span class="section-title">预览</span>
         <span class="chip gray" id="previewQualityBadge">快速模型预览</span>
+        <button class="btn small" id="btnLive3D" title="切换到实时 WebGL 3D 模型预览；不调用 Blender">实时3D</button>
         <button class="btn primary small" id="btnRenderFrame" title="按当前画布、场景/动作旋转、贴图、影子和超采样渲染当前帧">渲染当前帧</button>
         <label class="check" title="合成预览时是否显示影子"><input type="checkbox" id="optShadow" checked> 带影子</label>
         <label class="check"><input type="checkbox" id="optHouse" checked> 所属色</label>
@@ -89,6 +92,7 @@
       <div class="preview-stage" id="previewStage">
         <div class="preview-frame fit" id="previewFrame">
           <img id="previewImg" alt="preview" draggable="false">
+          <canvas id="live3DCanvas" class="live3d-canvas hidden" title="拖动旋转视角，滚轮缩放"></canvas>
           <canvas id="gridCanvas"></canvas>
           <div id="previewSpinner" class="spinner-overlay hidden"><div class="spinner"></div><span>渲染中…</span></div>
           <div id="emptyPreview" class="empty-preview">

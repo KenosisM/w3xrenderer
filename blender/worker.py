@@ -2635,6 +2635,30 @@ class RenderWorker:
     def cmd_render(self, payload):
         return self.render(payload)
 
+    def cmd_export_glb(self, payload):
+        """Export loaded meshes/materials for the browser WebGL preview."""
+        out = Path(payload["output"])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.object.select_all(action="DESELECT")
+        selected = []
+        for rec in self.objects:
+            obj = rec["obj"]
+            try:
+                obj.hide_set(False)
+                obj.select_set(True)
+                selected.append(obj)
+            except Exception:
+                pass
+        if selected:
+            bpy.context.view_layer.objects.active = selected[0]
+        bpy.ops.export_scene.gltf(
+            filepath=str(out),
+            export_format="GLB",
+            use_selection=True,
+            export_animations=False,
+        )
+        return {"path": str(out)}
+
 
 # ---------------------------------------------------------------------------
 # IPC loop
@@ -2665,6 +2689,8 @@ def handle(command):
             body = WORKER.cmd_render(payload.get("body") or {})
             shadow = WORKER.cmd_render(payload.get("shadow") or {})
             result = {"body": body, "shadow": shadow}
+        elif cmd == "export_glb":
+            result = WORKER.cmd_export_glb(payload)
         elif cmd == "ping":
             result = {"pong": True}
         elif cmd == "shutdown":

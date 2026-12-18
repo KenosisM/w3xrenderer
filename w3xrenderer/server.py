@@ -598,6 +598,7 @@ def api_textures(pid: str):
                 pass
         out.append({
             "key": t["key"],
+            "mesh_ids": t.get("mesh_ids") or [],
             "diffuse_name": channels["diffuse"]["name"] or t.get("diffuse_name") or t["key"],
             "normal_name": channels["normal"]["name"],
             "spec_name": channels["spec"]["name"],
@@ -629,6 +630,28 @@ def api_texture_base(pid: str, key: str):
     return FileResponse(str(base), media_type="image/png")
 
 
+@app.get("/api/projects/{pid}/model.glb")
+def api_project_model_glb(pid: str):
+    """Serve the converted GLB used by the real-time 3D preview."""
+    p = _load(pid)
+    rel = str(p.get("glbFile") or "")
+    path = Path(p.get("workDir") or "") / rel if rel else None
+    if not path or not path.is_file():
+        source_kind = p.get("sourceKind") or "w3x"
+        if source_kind not in ("w3x", "vxl", "vox"):
+            raise HTTPException(404, "this project has no GLB preview model")
+        path = Path(p.get("workDir") or "") / "live_preview.glb"
+        if not path.is_file():
+            try:
+                worker = rendering.get_worker(p)
+                worker.call("export_glb", {"output": str(path)}, timeout=240)
+            except Exception as exc:
+                raise HTTPException(500, "GLB preview export failed: " + str(exc))
+    if not path.is_file():
+        raise HTTPException(404, "GLB preview model not found")
+    return FileResponse(str(path), media_type="model/gltf-binary")
+
+
 @app.get("/api/projects/{pid}/textures/{key}/state/{state}")
 def api_texture_state(pid: str, key: str, state: str):
     """Read-only auto diffuse for normal/light/heavy preview tabs."""
@@ -648,6 +671,25 @@ def api_texture_state(pid: str, key: str, state: str):
         out = texture_png(pid, f"{key}__diff__{state}", Path(raw), opaque=True)
     except Exception as exc:
         raise HTTPException(400, str(exc))
+    return FileResponse(str(out), media_type="image/png")
+
+
+@app.get("/api/projects/{pid}/textures/{key}/composite/{state}")
+def api_texture_composite(pid: str, key: str, state: str):
+    """Final state diffuse (auto diff + house mask + manual damage layer)."""
+    p = _load(pid)
+    if state not in ("normal", "light", "heavy"):
+        raise HTTPException(400, "unknown texture state")
+    t = next((x for x in p.get("textures", []) if x["key"] == key), None)
+    if not t:
+        raise HTTPException(404, "texture not found")
+    layer = tex.damage_layer_for_state(p, state) if p.get("assetType") == "building" else None
+    try:
+        out = tex.composite_texture(p, t, house_color_on=True, damage_layer=layer)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    if out is None or not Path(out).is_file():
+        raise HTTPException(404, "composite texture not available")
     return FileResponse(str(out), media_type="image/png")
 
 

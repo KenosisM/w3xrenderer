@@ -146,6 +146,7 @@ const S = {
   jobTimer: null,
   jobId: null,
   previewDataUrl: null,
+  live3d: { enabled: false, supported: false, loading: false },
   parts: [],
   partsProjectId: null,
 
@@ -164,6 +165,7 @@ const S = {
     applying: false, observer: null,
   },
 };
+window.SHP_STATE = S;
 
 // ---------------------------------------------------------------------------
 // i18n: all displayed UI text comes from config/i18n.ini
@@ -643,6 +645,9 @@ async function setProject(p) {
   if (S.saveTimer) { clearTimeout(S.saveTimer); S.saveTimer = null; }
   stopPlayback();
   S.project = p;
+  const liveKind = p.sourceKind || "w3x";
+  S.live3d.enabled = !!(p.glbFile || liveKind === "w3x");
+  S.live3d.supported = S.live3d.enabled;
   S.scanAssetType = p.assetType;
   S.selectedTextureKey = null;
   S.texturesData = null;
@@ -707,6 +712,7 @@ async function setProject(p) {
   $("#previewCaption").textContent = "";
   // palette/sequence refresh happen after the first preview is requested.
   requestPreview();
+  syncLive3D();
   refreshSequence().catch(() => {});
   renderPaletteTab().catch(() => {});
 }
@@ -727,9 +733,60 @@ function previewPayload(quality = "draft", noCache = false) {
   if (noCache) payload.noCache = true;
   return payload;
 }
+function live3dSupported() {
+  const kind = S.project?.sourceKind || "w3x";
+  return !!(S.project && (S.project.glbFile || kind === "w3x") &&
+    window.Live3D && window.Live3D.isReady);
+}
+function syncLive3D(requestIfOff = false) {
+  const p = S.project;
+  const btn = $("#btnLive3D");
+  const canvas = $("#live3DCanvas");
+  const frame = $("#previewFrame");
+  const kind = p?.sourceKind || "w3x";
+  const hasModel = !!(p && (p.glbFile || kind === "w3x"));
+  const ready = !!(window.Live3D && window.Live3D.isReady);
+  const supported = hasModel && ready;
+  const on = !!(supported && S.live3d.enabled);
+  S.live3d.supported = supported;
+  if (btn) {
+    btn.disabled = !supported;
+    btn.classList.toggle("active", on);
+    btn.textContent = on ? "实时3D 开" : "实时3D";
+    btn.title = supported
+      ? (on ? "当前为实时 WebGL 3D 视图；拖动旋转，滚轮缩放" : "切换到实时 WebGL 3D 模型预览；不调用 Blender")
+      : (hasModel ? "实时 3D 预览模块还在加载" : "实时 3D 暂支持 M3 / GLB / W3X");
+  }
+  if (canvas) canvas.classList.toggle("hidden", !on);
+  if (frame) frame.classList.toggle("live", on);
+  const img = $("#previewImg");
+  if (img) img.style.visibility = on ? "hidden" : "";
+  const grid = $("#gridCanvas");
+  if (grid) grid.style.display = on ? "none" : "";
+  if (on) {
+    const spinner = $("#previewSpinner");
+    if (spinner) spinner.classList.add("hidden");
+    if (window.Live3D) {
+      window.Live3D.load(p).catch(err => {
+        S.live3d.enabled = false;
+        toast("实时3D预览失败：" + err.message, true, 7000);
+        syncLive3D(true);
+      });
+    }
+  } else if (requestIfOff && p) {
+    requestPreview();
+  }
+  if (p) updatePreviewCaption();
+}
+function refreshLive3DTextures() {
+  if (S.live3d.enabled && live3dSupported() && window.Live3D?.refreshTextures) {
+    window.Live3D.refreshTextures().catch(() => {});
+  }
+}
 
 function requestPreview(quality = "draft", userInitiated = true, noCache = false) {
   if (!S.project) return;
+  if (S.live3d.enabled && live3dSupported()) return;
   quality = quality === "final" ? "final" : "draft";
   if (quality === "draft") {
     if (userInitiated) S.previewSuppressDraft = false;
@@ -896,8 +953,9 @@ function updatePreviewCaption() {
   const final = S.previewQuality === "final";
   const badge = $("#previewQualityBadge");
   if (badge) {
-    badge.textContent = final ? "成品帧预览" : "快速模型预览";
-    badge.className = "chip" + (final ? "" : " gray");
+    const live = S.live3d.enabled && live3dSupported();
+    badge.textContent = live ? "实时 3D 预览" : (final ? "成品帧预览" : "快速模型预览");
+    badge.className = "chip" + (final || live ? "" : " gray");
   }
   const shadowText = S.includeShadow ? "含影子" : "无影子";
   const viewText = S.previewView === "body" ? " · 查看：本体"
@@ -1406,6 +1464,7 @@ function selectBuildingState(state) {
   renderClipPanel();
   renderTimeline();
   requestPreview();
+  refreshLive3DTextures();
 }
 
 // ---------------------------------------------------------------------------
@@ -1607,6 +1666,10 @@ function downloadDataUrl(url, filename) {
   document.body.appendChild(a); a.click(); a.remove();
 }
 function exportPreviewPng() {
+  if (S.live3d.enabled && live3dSupported() && window.Live3D?.screenshot) {
+    const url = window.Live3D.screenshot();
+    if (url) { downloadDataUrl(url, baseName() + "_live3d.png"); return; }
+  }
   if (!S.project || !S.previewDataUrl) { toast("还没有预览可导出", true); return; }
   downloadDataUrl(S.previewDataUrl, baseName() + "_preview.png");
 }
@@ -1703,6 +1766,7 @@ function setPaintPickerColor(value) {
   if (paintLayerIsHouse()) {
     S.project.houseColor = v;
     scheduleProjectSync();
+    setTimeout(refreshLive3DTextures, 260);
   } else {
     S.paint.color = v;
   }
@@ -2393,6 +2457,7 @@ function savePaintLayer() {
       const cap = $("#paintCaption");
       if (cap) cap.textContent = `已保存 ${key} / ${LAYER_LABELS[layer] || layer} · 切回渲染页可见最终效果`;
       updatePaintUI();
+      refreshLive3DTextures();
     })
     .catch(e => toast("保存遮罩失败：" + e.message, true, 8000));
 }
@@ -3587,6 +3652,7 @@ async function copySequence() {
 // events
 // ---------------------------------------------------------------------------
 function bindEvents() {
+  window.addEventListener("live3d-ready", () => syncLive3D());
   $$("#mainTabs .tab-btn").forEach(b => b.addEventListener("click", () => setActiveTab(b.dataset.tab)));
   $("#btnSaveProject").onclick = saveProjectNow;
   $("#btnOpenProject").onclick = showProjects;
@@ -3633,6 +3699,14 @@ function bindEvents() {
     requestPreview(S.previewQuality === "final" ? "final" : "draft");
   });
   $("#btnRenderFrame").addEventListener("click", renderCurrentFrame);
+  $("#btnLive3D").addEventListener("click", () => {
+    if (!live3dSupported()) {
+      toast("实时 3D 暂支持 M3 / GLB / W3X", true, 6000);
+      return;
+    }
+    S.live3d.enabled = !S.live3d.enabled;
+    syncLive3D(true);
+  });
   $("#previewView").addEventListener("change", e => setPreviewView(e.target.value));
   $("#optHouse").addEventListener("change", e => { S.houseOn = e.target.checked; requestPreview(); });
   $("#optGrid").addEventListener("change", e => { S.showGrid = e.target.checked; drawGridOverlay(); });
