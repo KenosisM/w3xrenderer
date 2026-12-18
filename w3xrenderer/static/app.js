@@ -1031,9 +1031,12 @@ function syncRightPanel() {
   const renderAllBtn = $("#btnRenderAll");
   if (renderAllBtn) {
     const building = p.assetType === "building";
-    renderAllBtn.disabled = building;
-    renderAllBtn.classList.toggle("hidden", building);
-    renderAllBtn.title = building ? "建筑已取消一键 4 向批量导出，请用“渲染当前帧”逐帧手动出图" : "";
+    renderAllBtn.disabled = false;
+    renderAllBtn.classList.remove("hidden");
+    renderAllBtn.textContent = building ? "输出当前建筑 SHP →" : "渲染全部帧 →";
+    renderAllBtn.title = building
+      ? "输出当前方向的 3 帧模型 + 3 帧影子，合成一个 SHP"
+      : "";
   }
   const vxlTurret = p.sourceKind === "vxl" && !!p.turretFile;
   const m3Turret = p.sourceKind === "m3" && !!p.m3HasTurret;
@@ -1363,7 +1366,7 @@ function renderBuildingPanelHtml() {
     <div class="frame-list">
       ${frames.map(f => `<div class="frame-list-row"><b>${f[0]}</b><span>${f[1]}</span></div>`).join("")}
     </div>
-    <div class="hint-box">工作动画组与建筑 INI 在后续阶段接入。建筑多向与受损状态请用“渲染当前帧”逐帧手动出图，不再提供一键 4 向批量导出。</div>
+    <div class="hint-box">工作动画组与建筑 INI 在后续阶段接入。点击“输出当前建筑 SHP”会输出当前方向的 3 帧模型和 3 帧影子并合成一个 SHP；不再批量输出 4 个方向。</div>
   </div>`;
 }
 
@@ -1425,7 +1428,7 @@ function renderTimeline() {
     const frames = BUILDING_FRAMES[kind];
     const state = buildStatesForProject().find(s => s.key === S.buildingState)?.label || S.buildingState;
     el.innerHTML = `<div class="tl-head"><span class="section-title">建筑主文件</span><span class="chip">${kind === "garrison" ? "可进驻 8 帧" : "普通 6 帧"}</span><span class="chip gray">预览状态：${esc(state)}</span></div>
-      <div class="tl-notes">建筑仅支持当前帧手动渲染，不再一键输出 4 个方向。工作动画组与建筑 INI 暂未接入本版本。</div>`;
+      <div class="tl-notes">点击“输出当前建筑 SHP”：只输出当前方向，3 帧模型 + 3 帧影子，合成一个 SHP。工作动画组与建筑 INI 暂未接入本版本。</div>`;
     return;
   }
   const clip = selectedClip();
@@ -1610,15 +1613,12 @@ function exportPreviewPng() {
 
 async function startRenderAll() {
   if (!S.project) return;
-  if (S.project.assetType === "building") {
-    toast("建筑已取消一键 4 向批量导出，请使用“渲染当前帧”逐帧手动出图", true, 7000);
-    return;
-  }
   if (S.saveTimer) { clearTimeout(S.saveTimer); S.saveTimer = null; }
   setBusy(true, "保存工程并启动渲染…");
   try {
     await saveNow();
-    const res = await api(`/api/projects/${S.project.id}/render`, "POST", {});
+    const payload = S.project.assetType === "building" ? { directionIndex: S.directionIndex } : {};
+    const res = await api(`/api/projects/${S.project.id}/render`, "POST", payload);
     S.jobId = res.jobId;
     $("#jobBox").classList.remove("hidden");
     $("#jobStatus").textContent = "排队中";

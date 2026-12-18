@@ -1309,8 +1309,9 @@ def _render_turret_job(job: dict, p: dict, base_dir: Path, manifest: dict, group
     })
 
 
-def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc):
-    directions = 4
+def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, groups: list, sc, direction_index: int = 0):
+    directions = 1
+    direction = int(direction_index) % 4
     kind = p.get("building", {}).get("kind", "normal")
     w = int(p["canvas"]["width"]); h = int(p["canvas"]["height"])
     tmp = data_root() / "cache" / "render_tmp" / p["id"]
@@ -1341,7 +1342,7 @@ def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, gro
     pool = _RenderPool(p)
 
     def render_direction(worker, di):
-        gid = "main_%d" % (di + 1)
+        gid = "main"
         frames_dir = base_dir / "groups" / gid / "frames"
         mask_dir = base_dir / "groups" / gid / "masks"
         frames_dir.mkdir(parents=True, exist_ok=True)
@@ -1394,7 +1395,7 @@ def _render_building_job(job: dict, p: dict, base_dir: Path, manifest: dict, gro
         job["message"] = "%s 完成" % result["group"]["id"]
 
     results = pool.map(
-        list(range(directions)), render_direction, on_done=on_direction,
+        [direction], render_direction, on_done=on_direction,
         cancel=job["cancel"],
     )
     if job["cancel"].is_set():
@@ -1413,7 +1414,7 @@ def _group_shp_name(base: str, group: dict) -> str:
     return base + "_" + gid + ".shp"
 
 
-def _run_render_job(job: dict, project: dict):
+def _run_render_job(job: dict, project: dict, direction_index: int = 0):
     pid = project["id"]
     try:
         job["status"] = "running"; job["startedAt"] = time.time(); job["message"] = "准备工作副本/Blender Worker"
@@ -1444,7 +1445,8 @@ def _run_render_job(job: dict, project: dict):
         }
         groups = []
         if project.get("assetType") == "building":
-            _render_building_job(job, project, out_root, manifest, groups, None)
+            _render_building_job(job, project, out_root, manifest, groups, None, direction_index)
+            manifest["directions"] = 1
         else:
             _render_vehicle_job(job, project, out_root, manifest, groups, None)
         if (project.get("assetType") == "building" and project.get("sourceKind") == "vxl"
@@ -1501,12 +1503,14 @@ def _run_render_job(job: dict, project: dict):
 @app.post("/api/projects/{pid}/render")
 def api_render(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
-    if p.get("assetType") == "building":
-        raise HTTPException(400, "建筑已取消一键 4 向批量导出，请使用“渲染当前帧”逐帧手动出图")
     preview_cache.cancel(pid)
     save_project(p)
     job = _new_job(pid, "render")
-    th = threading.Thread(target=_run_render_job, args=(job, copy.deepcopy(p)), daemon=True)
+    th = threading.Thread(
+        target=_run_render_job,
+        args=(job, copy.deepcopy(p), int(payload.get("directionIndex", 0) or 0)),
+        daemon=True,
+    )
     th.start()
     return {"jobId": job["id"]}
 
