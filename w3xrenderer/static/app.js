@@ -526,14 +526,20 @@ function previewRotation() {
   const clip = selectedClip();
   return Number(S.project.sceneRotation || 0) + Number(clip?.rotation || 0);
 }
-function applySceneRotation(value) {
+function applySceneRotation(value, axis = "Z") {
   if (!S.project) return;
   const angle = rotationNumber(value);
-  S.project.sceneRotation = angle;
-  const select = $("#sceneDir");
-  if (select) select.innerHTML = rotationArrowOptions(angle, true);
-  const free = $("#sceneDirFree");
-  if (free) free.value = angle;
+  if (axis === "X") {
+    S.project.sceneRotationX = angle;
+  } else if (axis === "Y") {
+    S.project.sceneRotationY = angle;
+  } else {
+    S.project.sceneRotation = angle;
+    const select = $("#sceneDir");
+    if (select) select.innerHTML = rotationArrowOptions(angle, true);
+  }
+  const field = $(axis === "X" ? "#sceneDirX" : axis === "Y" ? "#sceneDirY" : "#sceneDirFree");
+  if (field) field.value = angle;
   rebuildPreviewDirections();
   updatePreviewCaption();
   scheduleProjectSync();
@@ -1049,6 +1055,8 @@ function syncRightPanel() {
   const sceneRotation = rotationNumber(p.sceneRotation ?? 0);
   $("#sceneDir").innerHTML = rotationArrowOptions(sceneRotation, true);
   $("#sceneDirFree").value = sceneRotation;
+  $("#sceneDirX").value = rotationNumber(p.sceneRotationX ?? 0);
+  $("#sceneDirY").value = rotationNumber(p.sceneRotationY ?? 0);
   updateOffsetReadout();
   $("#houseColor").value = p.houseColor || "#7B2FD1";
   $("#houseColorHex").value = (p.houseColor || "#7B2FD1").toUpperCase();
@@ -1442,7 +1450,11 @@ function renderTimeline() {
     <div class="tl-fields">
       <label title="只给当前动作叠加的起始朝向，默认 ↑；与整体朝向相加">动作朝向</label>
       <select id="tlRotation" class="select">${rotationArrowOptions(clip.rotation, true)}</select>
-      <input id="tlRotationFree" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotation)}" title="自由角度（度），可输入斜向动作需要的任意角度" aria-label="动作朝向自由角度">
+      <input id="tlRotationFree" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotation)}" title="动作 Z 轴自由角度（度）" aria-label="动作 Z 轴自由角度">
+      <label>X</label>
+      <input id="tlRotationX" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotationX ?? 0)}" title="动作 X 轴自由角度（度）" aria-label="动作 X 轴自由角度">
+      <label>Y</label>
+      <input id="tlRotationY" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotationY ?? 0)}" title="动作 Y 轴自由角度（度）" aria-label="动作 Y 轴自由角度">
       <label title="当前动作渲染多少个方向帧；继承项目 = 使用项目方向数（步兵通常 8，坦克/飞行器通常 32）。">方向数</label><select id="tlDirections" class="select">${dirOptions}</select>
 <label class="check" title="勾选后当前动作使用独立的 XY 偏移和离地高度；不勾选则继承项目的画布平移/高度。"><input type="checkbox" id="tlOffsetOverride" ${clip.offsetOverride ? "checked" : ""}> 覆盖画布平移 / 高度</label>
       <span class="small muted">勾选后在预览画面拖动当前动作偏移</span>
@@ -1540,12 +1552,20 @@ function onTimelineFieldChange(target) {
     rebuildPreviewDirections();
     scheduleProjectSync();
     renderClipPanel();
-  } else if (target.id === "tlRotation" || target.id === "tlRotationFree") {
-    clip.rotation = rotationNumber(target.value);
+  } else if (["tlRotation", "tlRotationFree", "tlRotationX", "tlRotationY"].includes(target.id)) {
+    const isX = target.id === "tlRotationX";
+    const isY = target.id === "tlRotationY";
+    if (isX) clip.rotationX = rotationNumber(target.value);
+    else if (isY) clip.rotationY = rotationNumber(target.value);
+    else clip.rotation = rotationNumber(target.value);
     const rotationSelect = $("#tlRotation");
     if (rotationSelect) rotationSelect.innerHTML = rotationArrowOptions(clip.rotation, true);
     const rotationFree = $("#tlRotationFree");
     if (rotationFree) rotationFree.value = rotationNumber(clip.rotation);
+    const rotationX = $("#tlRotationX");
+    if (rotationX) rotationX.value = rotationNumber(clip.rotationX ?? 0);
+    const rotationY = $("#tlRotationY");
+    if (rotationY) rotationY.value = rotationNumber(clip.rotationY ?? 0);
     rebuildPreviewDirections();
     updatePreviewCaption();
     scheduleProjectSync();
@@ -3449,6 +3469,12 @@ function bindEvents() {
   $("#sceneDirFree").addEventListener("change", e => {
     applySceneRotation(e.target.value);
   });
+  $("#sceneDirX").addEventListener("change", e => {
+    applySceneRotation(e.target.value, "X");
+  });
+  $("#sceneDirY").addEventListener("change", e => {
+    applySceneRotation(e.target.value, "Y");
+  });
   $("#btnCenter").addEventListener("click", () => {
     if (!S.project) return;
     const clip = selectedClip();
@@ -3574,7 +3600,7 @@ function bindEvents() {
   });
   $("#timelinePanel").addEventListener("change", e => {
     if (["tlAction", "tlEnable", "tlLoop", "tlStart", "tlEnd", "tlOut",
-         "tlDirections", "tlRotation", "tlRotationFree", "tlOffsetOverride", "tlSeqDir"].includes(e.target.id)) onTimelineFieldChange(e.target);
+         "tlDirections", "tlRotation", "tlRotationFree", "tlRotationX", "tlRotationY", "tlOffsetOverride", "tlSeqDir"].includes(e.target.id)) onTimelineFieldChange(e.target);
   });
   $("#timelinePanel").addEventListener("click", e => {
     if (e.target.id === "tlPlay") togglePlayback();

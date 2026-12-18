@@ -835,6 +835,8 @@ def normalize_project(project: dict) -> dict:
     # scene rotation that starts at zero.
     project.pop("modelRotation", None)
     project["sceneRotation"] = _snap_rotation(project.get("sceneRotation", 0.0), mode)
+    project["sceneRotationX"] = _snap_rotation(project.get("sceneRotationX", 0.0), mode)
+    project["sceneRotationY"] = _snap_rotation(project.get("sceneRotationY", 0.0), mode)
     if (project.get("sourceKind") in ("vxl", "vox")
             and not project.get("vxlDefaultRotationMigrated")):
         # Older VXL/VOX projects saved a 180° global offset as compensation for

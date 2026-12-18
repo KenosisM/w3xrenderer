@@ -2409,6 +2409,7 @@ class RenderWorker:
         didx = int(direction.get("index", 0))
         dcount = max(1, int(direction.get("count", 8)))
         yaw = float(direction.get("yaw_offset", 0.0))
+        model_rotation = payload.get("model_rotation") or [0.0, 0.0, 0.0]
         animation = payload.get("animation")
         out = Path(payload["output"])
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -2438,7 +2439,9 @@ class RenderWorker:
         top_view = str(canvas.get("view") or "").lower() == "top"
         model_yaw = math.radians(yaw - didx * 360.0 / dcount)
         self.rig_orbit = 0.0 if top_view else -model_yaw
-        self.rot_root.rotation_euler = (0.0, 0.0, 0.0)
+        self.rot_root.rotation_euler = tuple(
+            math.radians(float(value)) for value in (list(model_rotation) + [0.0, 0.0, 0.0])[:3]
+        )
         # Geometry is built centred on its bounding-box centre for animation;
         # put the whole unit back at the W3X/RA2Scripts origin so the feet
         # stay planted while the camera/light rig orbits around them.
