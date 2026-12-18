@@ -37,6 +37,14 @@ CHANNEL_FIELDS = {
     "recolor": "recolor_path",
 }
 
+# Damage states are separate diffuse maps, not painted masks.  These suffixes
+# cover the common C&C3/RA3 naming variants; the normal file itself is always
+# shown in the normal tab.
+DAMAGE_DIFFUSE_SUFFIXES = {
+    "light": ("_L", "L", "_Light", "Light", "_light", "_D1", "D1"),
+    "heavy": ("_H", "H", "_Heavy", "Heavy", "_heavy", "_D", "D", "_D2", "D2"),
+}
+
 IMAGE_SUFFIXES = {".dds", ".png", ".tga", ".psd", ".jpg", ".jpeg", ".bmp"}
 
 
@@ -53,6 +61,46 @@ def channel_path(texture: dict, channel: str) -> str:
         return override
     field = CHANNEL_FIELDS.get(channel)
     return str(texture.get(field) or "") if field else ""
+
+
+def damage_diffuse_path(texture: dict, layer: str) -> str:
+    """Auto-detect the read-only diffuse map for a building damage state."""
+    if layer not in ("light", "heavy"):
+        return ""
+    explicit = (texture.get("damage_diffuse_paths") or {}).get(layer)
+    if explicit and Path(explicit).is_file():
+        return str(explicit)
+    raw = channel_path(texture, "diffuse")
+    if not raw:
+        return ""
+    base = Path(raw)
+    parent = base.parent
+    stem = base.stem
+    exts = []
+    for ext in (base.suffix, ".dds", ".png", ".tga", ".psd", ".jpg", ".jpeg", ".bmp"):
+        if ext and ext.lower() not in [x.lower() for x in exts]:
+            exts.append(ext)
+    for suffix in DAMAGE_DIFFUSE_SUFFIXES.get(layer, ()):
+        for ext in exts:
+            candidate = parent / (stem + suffix + ext)
+            if candidate.is_file():
+                return str(candidate)
+    return ""
+
+
+def damage_diffuse_info(texture: dict) -> dict:
+    out = {}
+    for state in ("normal", "light", "heavy"):
+        if state == "normal":
+            path = channel_path(texture, "diffuse")
+        else:
+            path = damage_diffuse_path(texture, state)
+        out[state] = {
+            "path": path,
+            "name": Path(path).name if path else "",
+            "exists": bool(path and Path(path).is_file()),
+        }
+    return out
 
 
 def channel_info(texture: dict) -> dict:
@@ -111,6 +159,8 @@ def layers_for_project(project: dict) -> list[str]:
         return []
     if project.get("assetType") == "building":
         kind = (project.get("building") or {}).get("kind", "normal")
+        # Damage diffuse maps are auto-loaded bases; manual painted damage
+        # layers remain available on top for games without damage textures.
         return ["house", "empty_damaged", "occupied_damaged"] if kind == "garrison" else ["house", "light", "heavy"]
     return ["house"]
 
@@ -197,9 +247,16 @@ def composite_texture(
     source = None
     layer_file = None
     if damage_layer:
+        # A hand-painted damage layer overrides the auto diffuse.  This lets
+        # games without damage textures (or extra soot/bullet holes) be
+        # painted on top without making the auto-loaded map editable.
         layer_file = mask_path(pid, texture["key"], damage_layer)
         if layer_file.is_file():
             source = layer_file
+        else:
+            damage_diffuse = damage_diffuse_path(texture, damage_layer)
+            if damage_diffuse and Path(damage_diffuse).is_file():
+                source = Path(damage_diffuse)
     if source is None:
         raw = channel_path(texture, "diffuse")
         if not raw or not Path(raw).is_file():

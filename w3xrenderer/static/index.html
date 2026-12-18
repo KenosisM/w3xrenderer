@@ -231,10 +231,15 @@
   <section class="tab-page" id="tab-paint">
     <aside class="panel clip-panel">
       <div class="panel-title">贴图 <span class="muted" id="paintTextureCount"></span></div>
-      <div class="panel-note">选择贴图 → 在右侧切换图层后绘制</div>
+      <div class="panel-note">自动载入的贴图只读展示；所属色在右侧单独绘制，不与损伤贴图混在一起。</div>
+      <div class="paint-state-tabs" id="paintStateTabs">
+        <button type="button" class="state-tab active" data-paint-state="normal">正常</button>
+        <button type="button" class="state-tab" data-paint-state="light">轻损</button>
+        <button type="button" class="state-tab" data-paint-state="heavy">重损</button>
+      </div>
       <div id="paintTextureList" class="texture-list"></div>
       <div class="panel-title small-title">材质通道</div>
-      <div class="panel-note">自动识别只是初选；每个通道都可以手动换文件。</div>
+      <div class="panel-note">自动载入结果，只读。</div>
       <div id="channelList" class="channel-list"></div>
       <div class="paint-actions">
         <div class="panel-title small-title">所属色原稿</div>

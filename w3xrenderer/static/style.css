@@ -241,6 +241,14 @@ hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
 .paint-zoom .value { min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
 .paint-color-row { display: inline-flex; align-items: center; gap: 6px; }
 .paint-toolbar .btn.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 700; }
+.paint-state-tabs { display: flex; gap: 6px; margin: 8px 0; }
+.paint-state-tabs .state-tab {
+  flex: 1; border: 1px solid var(--border); background: #fff; border-radius: 6px;
+  padding: 7px 8px; cursor: pointer; color: var(--text);
+}
+.paint-state-tabs .state-tab.active {
+  border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 700;
+}
 .layer-list { margin-top: 6px; }
 .layer-row { display: flex; align-items: center; gap: 8px; padding: 9px 7px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; margin-bottom: 3px; }
 .layer-row:hover { background: #f7f9fc; }

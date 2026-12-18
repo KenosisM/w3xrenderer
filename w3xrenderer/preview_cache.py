@@ -5,6 +5,7 @@ import hashlib
 import json
 import threading
 import time
+from pathlib import Path
 
 from . import rendering
 from . import textures as tex
@@ -64,6 +65,11 @@ def _mask_digest(project: dict) -> str:
                 if path.is_file():
                     st = path.stat()
                     items.append((texture["key"], layer, st.st_mtime_ns, st.st_size))
+            for layer in ("light", "heavy"):
+                damage = tex.damage_diffuse_path(texture, layer)
+                if damage and Path(damage).is_file():
+                    st = Path(damage).stat()
+                    items.append((texture["key"], "diffuse_" + layer, st.st_mtime_ns, st.st_size))
     except Exception:
         pass
     return hashlib.sha1(json.dumps(items, sort_keys=True).encode("utf-8")).hexdigest()

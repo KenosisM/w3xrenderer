@@ -610,6 +610,7 @@ def api_textures(pid: str):
             "base_version": base_version,
             "channels": channels,
             "manual_channels": t.get("manual_channels"),
+            "damage_diffuse": tex.damage_diffuse_info(t),
             "layers": layers,
             "layer_labels": {k: tex.LAYER_LABELS.get(k, k) for k in allowed},
         })
@@ -626,6 +627,28 @@ def api_texture_base(pid: str, key: str):
     if base is None:
         raise HTTPException(404, "base texture not available")
     return FileResponse(str(base), media_type="image/png")
+
+
+@app.get("/api/projects/{pid}/textures/{key}/state/{state}")
+def api_texture_state(pid: str, key: str, state: str):
+    """Read-only auto diffuse for normal/light/heavy preview tabs."""
+    p = _load(pid)
+    if state not in ("normal", "light", "heavy"):
+        raise HTTPException(400, "unknown texture state")
+    t = next((x for x in p.get("textures", []) if x["key"] == key), None)
+    if not t:
+        raise HTTPException(404, "texture not found")
+    if state == "normal":
+        raw = tex.channel_path(t, "diffuse")
+    else:
+        raw = tex.damage_diffuse_path(t, state)
+    if not raw or not Path(raw).is_file():
+        raise HTTPException(404, "state texture not found")
+    try:
+        out = texture_png(pid, f"{key}__diff__{state}", Path(raw), opaque=True)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    return FileResponse(str(out), media_type="image/png")
 
 
 @app.get("/api/projects/{pid}/textures/{key}/layer/{layer}")

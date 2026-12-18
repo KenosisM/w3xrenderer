@@ -153,7 +153,7 @@ const S = {
   texturesData: null,
   selectedTextureKey: null,
   paint: {
-    layer: "house", tool: "brush", brushSize: 24, color: "#1b1410",
+    layer: "house", state: "normal", tool: "brush", brushSize: 24, color: "#1b1410",
     baseImg: null, baseCanvas: null, houseCanvas: null, layerCanvas: null,
     undo: [], redo: [], pointerDown: false, lastPoint: null,
     zoom: 1,
@@ -1665,6 +1665,7 @@ function paintBaseUrl(key) {
   return `/api/projects/${S.project.id}/textures/${encodeURIComponent(key)}/base?v=${encodeURIComponent(v)}`;
 }
 function paintLayerUrl(key, layer) { return `/api/projects/${S.project.id}/textures/${encodeURIComponent(key)}/layer/${encodeURIComponent(layer)}`; }
+function paintStateUrl(key, state) { return `/api/projects/${S.project.id}/textures/${encodeURIComponent(key)}/state/${encodeURIComponent(state)}`; }
 function loadImageUrl(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -1699,13 +1700,16 @@ async function loadPaintTab(force = false) {
   }
   const textures = S.texturesData.textures || [];
   const allowedLayers = S.texturesData.layers || layerListForProject();
-  if (!S.selectedTextureKey || !textures.some(t => t.key === S.selectedTextureKey)) {
-    const t = textures.find(x => x.has_diffuse) || textures[0];
+  if (!["normal", "light", "heavy"].includes(S.paint.state)) S.paint.state = "normal";
+  const stateReady = (t, state) => !!t.has_diffuse;
+  if (!S.selectedTextureKey || !textures.some(t => t.key === S.selectedTextureKey && stateReady(t, S.paint.state))) {
+    const t = textures.find(x => stateReady(x, S.paint.state)) || textures[0];
     S.selectedTextureKey = t ? t.key : null;
     S.paint.layer = "house";
   }
   if (!allowedLayers.includes(S.paint.layer)) S.paint.layer = "house";
   renderPaintTextureList();
+  renderPaintStateTabs();
   renderPaintChannelList();
   renderPaintLayerList();
   await loadPaintTextureState();
@@ -1713,6 +1717,8 @@ async function loadPaintTab(force = false) {
 
 function renderPaintTextureList() {
   const textures = S.texturesData?.textures || [];
+  const state = S.paint.state || "normal";
+  const stateLabel = { normal: "正常", light: "轻损", heavy: "重损" }[state] || state;
   $("#paintTextureCount").textContent = `(${textures.length})`;
   if (!textures.length) {
     $("#paintTextureList").innerHTML = S.project?.sourceKind === "m3"
@@ -1726,13 +1732,25 @@ function renderPaintTextureList() {
   }
   $("#paintTextureList").innerHTML = textures.map(t => {
     const sel = t.key === S.selectedTextureKey;
+    const info = state === "normal" ? t.damage_diffuse?.normal : t.damage_diffuse?.[state];
+    const available = !!t.has_diffuse;
+    const thumbUrl = state !== "normal" && info?.exists ? paintStateUrl(t.key, state) : paintBaseUrl(t.key);
     const size = t.size ? `${t.size[0]}×${t.size[1]}` : "无底图";
-    const extra = [t.normal_name ? "Normal" : "", t.spec_name ? "Spec" : "", t.recolor_available ? "Recolor" : ""].filter(Boolean).join(" / ");
-    return `<div class="texture-row ${sel ? "selected" : ""}" data-key="${esc(t.key)}">
-      ${t.base_available ? `<img class="texture-thumb" src="${paintBaseUrl(t.key)}" alt="">` : `<div class="texture-thumb"></div>`}
-      <div class="texture-meta"><div class="texture-key">${esc(t.key)}</div><div class="texture-desc">${size}${extra ? " · " + extra : ""}</div></div>
+    const extra = state === "normal"
+      ? [t.normal_name ? "Normal" : "", t.spec_name ? "Spec" : "", t.recolor_available ? "Recolor" : ""].filter(Boolean).join(" / ")
+      : (info?.exists ? (info.name || "自动 Diff") : "无自动损伤 Diff，从正常图起手绘");
+    return `<div class="texture-row ${sel ? "selected" : ""} ${available ? "" : "disabled"}" data-key="${esc(t.key)}">
+      ${available ? `<img class="texture-thumb" src="${thumbUrl}" alt="">` : `<div class="texture-thumb"></div>`}
+      <div class="texture-meta"><div class="texture-key">${esc(t.key)}</div><div class="texture-desc">${stateLabel}${size ? " · " + size : ""}${extra ? " · " + extra : ""}</div></div>
     </div>`;
   }).join("");
+}
+
+function renderPaintStateTabs() {
+  const state = S.paint.state || "normal";
+  $$("#paintStateTabs [data-paint-state]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.paintState === state);
+  });
 }
 
 function renderPaintChannelList() {
@@ -1752,42 +1770,31 @@ function renderPaintChannelList() {
   }
   el.innerHTML = entries.map(([ch, info]) => {
     const name = info.name || "未设置";
-    const badge = info.is_override ? `<span class="chip">手动</span>` : "";
-    const clear = info.is_override
-      ? `<button type="button" class="btn" data-clear-channel="${esc(ch)}">自动</button>` : "";
     const title = `自动：${info.auto_name || "无"}\n当前：${info.path || "无"}`;
     return `<div class="channel-row">
       <div class="channel-meta" title="${esc(title)}">
         <div class="channel-label">${esc(info.label || ch)}</div>
-        <div class="channel-file">${esc(name)} ${badge}</div>
-      </div>
-      <div class="channel-actions">
-        <button type="button" class="btn" data-pick-channel="${esc(ch)}">选择…</button>
-        ${clear}
+        <div class="channel-file">${esc(name)} <span class="chip">自动</span></div>
       </div>
     </div>`;
   }).join("");
-  el.querySelectorAll("[data-pick-channel]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      showTextureFileBrowser(btn.dataset.pickChannel).catch(err => toast(err.message, true, 7000));
-    });
-  });
-  el.querySelectorAll("[data-clear-channel]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      updateTextureChannel(btn.dataset.clearChannel, "").catch(err => toast(err.message, true, 7000));
-    });
-  });
 }
 
 function renderPaintLayerList() {
-  const layers = S.texturesData?.layers || layerListForProject();
+  const allLayers = S.texturesData?.layers || layerListForProject();
+  const state = S.paint.state || "normal";
+  const layers = state === "normal"
+    ? allLayers.filter(layer => layer === "house")
+    : allLayers.filter(layer => layer === state);
   const labels = S.texturesData?.labels || LAYER_LABELS;
   const tex = paintTexture();
   $("#layerList").innerHTML = layers.map(layer => {
     const active = S.paint.layer === layer;
     const exists = !!tex?.layers?.[layer];
     const sw = layer === "house" ? S.project.houseColor : (layer === "light" || layer === "empty_damaged" ? "#a07864" : "#6e594c");
-    const status = layer === "house" ? (exists ? "已有所属色遮罩" : "尚未绘制") : (exists ? "已有受损贴图" : "未绘制，导出时复用正常图");
+    const status = layer === "house"
+      ? (exists ? "已有所属色遮罩" : "尚未绘制")
+      : (exists ? "已有手绘损伤层" : "未手绘，渲染使用自动 Diff（无则用正常图）");
     return `<div class="layer-row ${active ? "active" : ""}" data-layer="${layer}">
       <div class="layer-swatch" style="background:${sw}"></div>
       <div><div class="layer-name">${esc(labels[layer] || LAYER_LABELS[layer] || layer)}</div><div class="layer-desc">${status}</div></div>
@@ -1805,29 +1812,43 @@ async function loadPaintTextureState() {
     updatePaintUI();
     return;
   }
+  const state = ["normal", "light", "heavy"].includes(S.paint.state) ? S.paint.state : "normal";
+  S.paint.state = state;
+  const layer = state === "normal" ? "house" : state;
+  S.paint.layer = layer;
   const allowed = S.texturesData?.layers || layerListForProject();
   if (!allowed.includes(S.paint.layer)) S.paint.layer = allowed[0] || "house";
   try {
-    const baseImg = await loadImageUrl(paintBaseUrl(tex.key));
+    const stateInfo = state === "normal" ? null : tex.damage_diffuse?.[state];
+    const baseUrl = state !== "normal" && stateInfo?.exists
+      ? paintStateUrl(tex.key, state)
+      : paintBaseUrl(tex.key);
+    const baseImg = await loadImageUrl(baseUrl);
     const baseCanvas = makeCanvas(baseImg.naturalWidth, baseImg.naturalHeight, false);
     baseCanvas.getContext("2d").drawImage(baseImg, 0, 0);
     const w = baseCanvas.width, h = baseCanvas.height;
-    // house mask (always loaded; needed for the composite display)
-    const houseCanvas = makeCanvas(w, h, true);
-    if (canvasImageExists(tex, "house")) {
-      try {
-        const img = await loadImageUrl(paintLayerUrl(tex.key, "house"));
-        const ctx = houseCanvas.getContext("2d");
-        ctx.clearRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-      } catch (e) { /* keep blank */ }
-    }
-    let layerCanvas = houseCanvas;
-    if (S.paint.layer !== "house") {
-      layerCanvas = makeCanvas(w, h, false);
-      if (canvasImageExists(tex, S.paint.layer)) {
+    let houseCanvas = null;
+    let layerCanvas = null;
+    if (state === "normal") {
+      // House colour is a separate mask layer and is painted only in the
+      // normal tab.  Damage tabs never display or write this mask.
+      houseCanvas = makeCanvas(w, h, true);
+      if (canvasImageExists(tex, "house")) {
         try {
-          const img = await loadImageUrl(paintLayerUrl(tex.key, S.paint.layer));
+          const img = await loadImageUrl(paintLayerUrl(tex.key, "house"));
+          const ctx = houseCanvas.getContext("2d");
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+        } catch (e) { /* keep blank */ }
+      }
+      layerCanvas = houseCanvas;
+    } else {
+      // Auto-loaded damage diffuse is only the read-only starting base.
+      // Painting writes the independent light/heavy layer file.
+      layerCanvas = makeCanvas(w, h, false);
+      if (canvasImageExists(tex, layer)) {
+        try {
+          const img = await loadImageUrl(paintLayerUrl(tex.key, layer));
           layerCanvas.getContext("2d").drawImage(img, 0, 0, w, h);
         } catch (e) {
           layerCanvas.getContext("2d").drawImage(baseCanvas, 0, 0);
@@ -1847,8 +1868,15 @@ async function loadPaintTextureState() {
     display.width = w; display.height = h;
     S.paint.zoom = Math.min(680, Math.max(320, w * 2)) / w;
     applyPaintZoom();
-    $("#paintTextureTitle").textContent = tex.key;
-    $("#paintCaption").textContent = `贴图 ${w}×${h} · 当前图层：${LAYER_LABELS[S.paint.layer] || S.paint.layer} · Ctrl+滚轮缩放 · 修改后切回渲染页查看最终效果`;
+    if (state === "normal") {
+      $("#paintTextureTitle").textContent = tex.key;
+      $("#paintCaption").textContent = `贴图 ${w}×${h} · 所属色遮罩 · Ctrl+滚轮缩放 · 切回渲染页查看最终效果`;
+    } else {
+      const label = state === "light" ? "轻损" : "重损";
+      $("#paintTextureTitle").textContent = `${tex.key} · ${label}`;
+      const auto = stateInfo?.exists ? "自动 Diff 底图（只读）" : "无自动 Diff，使用正常图起手绘";
+      $("#paintCaption").textContent = `${w}×${h} · ${auto} · 手绘层：${label} · 切回渲染页查看最终效果`;
+    }
     drawPaintDisplay();
     updatePaintUI();
   } catch (e) {
@@ -1900,6 +1928,11 @@ function drawPaintDisplay() {
   const w = display.width, h = display.height;
   ctx.clearRect(0, 0, w, h);
   if (!S.paint.baseCanvas) return;
+  if ((S.paint.state || "normal") !== "normal") {
+    const layer = S.paint.layerCanvas || S.paint.baseCanvas;
+    ctx.drawImage(layer, 0, 0);
+    return;
+  }
   const src = S.paint.layer === "house" ? S.paint.baseCanvas : S.paint.layerCanvas;
   ctx.drawImage(src, 0, 0);
   if (!S.paint.houseCanvas) return;
@@ -1978,28 +2011,40 @@ function updatePaintUI() {
   const labels = S.texturesData?.labels || LAYER_LABELS;
   const tex = paintTexture();
   const layer = S.paint.layer;
-  $("#paintLayerNote").textContent = "当前项目可用图层：" + layers.map(l => labels[l] || LAYER_LABELS[l] || l).join(" / ");
+  const state = S.paint.state || "normal";
+  const stateName = { normal: "正常", light: "轻损", heavy: "重损" }[state] || state;
+  $("#paintLayerNote").textContent = `当前标签：${stateName} · 可编辑层：${labels[layer] || LAYER_LABELS[layer] || layer} · 自动 Diff 只读，手绘层独立保存`;
   $("#paintInfoBox").innerHTML = tex
     ? `<b>${esc(tex.key)}</b><br>底色：${tex.size ? tex.size[0] + "×" + tex.size[1] : "无"}<br>Normal：${tex.normal_name ? esc(tex.normal_name) : "无"}<br>Spec：${tex.spec_name ? esc(tex.spec_name) : "无"}<br>RecolorTexture：${tex.recolor_available ? esc(tex.recolor_name) : "无"}<br>所属色基准：${esc(S.project?.houseColor || "")}`
     : "请选择一张贴图。";
   const recolor = $("#btnRecolor");
+  const houseState = state === "normal";
   if (recolor) {
-    recolor.disabled = !(tex && tex.recolor_available);
-    recolor.title = tex && tex.recolor_available ? "用真实 RecolorTexture 的 alpha 预填所属色遮罩" : "当前贴图没有可用的真实 RecolorTexture";
+    recolor.disabled = !houseState || !(tex && tex.recolor_available);
+    recolor.title = !houseState
+      ? "所属色只在“正常”标签单独绘制，和损伤贴图分开"
+      : (tex && tex.recolor_available ? "用真实 RecolorTexture 的 alpha 预填所属色遮罩" : "当前贴图没有可用的真实 RecolorTexture");
   }
   const note = $("#recolorNote");
-  if (note) note.textContent = tex && tex.recolor_available
-    ? `找到 ${tex.recolor_name}，可一键预填。`
-    : "RA3 无真实 RecolorTexture；C&C3 / WTF 可用。请手绘。";
+  if (note) note.textContent = !houseState
+    ? "当前为损伤贴图标签；所属色遮罩请切回“正常”标签单独绘制。"
+    : (tex && tex.recolor_available
+      ? `找到 ${tex.recolor_name}，可一键预填。`
+      : "RA3 无真实 RecolorTexture；C&C3 / WTF 可用。请手绘。");
   $("#paintColorRow").style.display = layer === "house" ? "none" : "inline-flex";
   $("#paintColor").value = S.paint.color;
   const blendSelect = $("#houseBlend");
-  if (blendSelect) blendSelect.value = S.project?.houseBlend || "multiply";
+  if (blendSelect) {
+    blendSelect.value = S.project?.houseBlend || "multiply";
+    blendSelect.disabled = !houseState;
+  }
   $("#currentLayerSwatch").style.background = layer === "house" ? (S.project?.houseColor || "#7B2FD1") : (layer === "light" || layer === "empty_damaged" ? "#a07864" : "#6e594c");
   $("#currentLayerName").textContent = labels[layer] || LAYER_LABELS[layer] || layer;
   const exists = !!tex?.layers?.[layer];
   let desc = LAYER_DESCS[layer] || "";
-  desc += layer === "house" ? (exists ? " 已有遮罩。" : " 尚未绘制。") : (exists ? " 已有贴图。" : " 未绘制，导出时将复用正常图。");
+  desc += layer === "house"
+    ? (exists ? " 已有所属色遮罩。" : " 尚未绘制所属色遮罩。")
+    : (exists ? " 已有手绘损伤层（会覆盖自动 Diff）。" : " 尚未手绘；渲染优先用自动损伤 Diff，没有则用正常图。");
   $("#currentLayerDesc").textContent = desc;
   $("#toolBrush").classList.toggle("active", S.paint.tool === "brush");
   $("#toolEraser").classList.toggle("active", S.paint.tool === "eraser");
@@ -2011,13 +2056,13 @@ function updatePaintUI() {
   const kind = buildingKind();
   const hint = $("#paintHintBox");
   if (S.project?.assetType === "building") {
-    hint.innerHTML = `<b>建筑绘制说明</b><br>· 画笔只写当前图层；切回渲染页会用同一份遮罩重新渲染。<br>· 所属色按“正片叠底”或“颜色”模式改色，下层纹理保持原样。<br>· ${kind === "garrison" ? "可进驻建筑：0 空健康 / 1 空受损 / 2 进驻健康 / 3 进驻受损；4–7 为对应影子。" : "普通建筑：0 正常 / 1 轻损 / 2 重损；3–5 为对应影子。"}<br>· 影子形状默认复用正常/受损几何，不单独绘制。<br>· C&amp;C3 / WTF 的真实 RecolorTexture 可一键预填所属色，RA3 手绘。`;
+    hint.innerHTML = `<b>建筑绘制说明</b><br>· 三个标签：正常 / 轻损 / 重损；自动 Diff 只读展示，手绘层独立保存。<br>· 有些游戏没有破损贴图：轻损/重损标签会从正常图起手绘，可染黑、画弹孔等。<br>· 所属色遮罩只在“正常”标签绘制，和损伤贴图分开；渲染时所属色与损伤层独立参与。<br>· ${kind === "garrison" ? "可进驻建筑：0 空健康 / 1 空受损 / 2 进驻健康 / 3 进驻受损；4–7 为对应影子。" : "普通建筑：0 正常 / 1 轻损 / 2 重损；3–5 为对应影子。"}<br>· 影子形状默认复用正常/受损几何，不单独绘制。`;
   } else {
     hint.innerHTML = `<b>绘制说明</b><br>· 画笔只写当前图层；切回渲染页会用同一份遮罩重新渲染。<br>· 所属色按“正片叠底”或“颜色”模式改色，下层纹理保持原样。<br>· 坦克/飞行器/步兵只有所属色遮罩；受损由建筑图层处理。<br>· RA3 没有可用的 RecolorTexture，请手绘所属色区域；C&amp;C3 / WTF 可一键预填。`;
   }
   $("#frameMapBox").innerHTML = S.project?.assetType === "building"
     ? BUILDING_FRAMES[kind].map(f => `<div class="frame-list-row"><b>${f[0]}</b><span>${f[1]}</span></div>`).join("") +
-      `<div class="panel-note">导出按 4 方向生成 4 个独立文件，每文件一个方向。</div>`
+      `<div class="panel-note">“输出当前建筑 SHP”只输出当前方向：3 帧模型 + 3 帧影子，合成一个 SHP。</div>`
     : `<div class="panel-note">坦克/飞行器/步兵单文件：所有动作的普通帧在前，影子帧在最后。<br>动作 → 方向 → 时间帧。所属色索引固定 16–31。</div>`;
   // layer list active state and existence text can change after saves.
   renderPaintLayerList();
@@ -2027,7 +2072,7 @@ function currentPaintTexture() { return paintTexture(); }
 async function selectTexture(key) {
   if (!(S.texturesData?.textures || []).some(t => t.key === key)) return;
   S.selectedTextureKey = key;
-  S.paint.layer = "house";
+  S.paint.layer = (S.paint.state || "normal") === "normal" ? "house" : S.paint.state;
   renderPaintTextureList();
   renderPaintChannelList();
   renderPaintLayerList();
@@ -3754,6 +3799,19 @@ function bindEvents() {
   });
 
   // paint
+  $("#paintStateTabs").addEventListener("click", e => {
+    const btn = e.target.closest("[data-paint-state]");
+    if (!btn) return;
+    const state = btn.dataset.paintState;
+    if (!["normal", "light", "heavy"].includes(state)) return;
+    S.paint.state = state;
+    S.paint.layer = state === "normal" ? "house" : state;
+    renderPaintStateTabs();
+    renderPaintTextureList();
+    renderPaintChannelList();
+    renderPaintLayerList();
+    loadPaintTextureState().catch(err => toast(err.message, true, 7000));
+  });
   $("#paintTextureList").addEventListener("click", e => {
     const row = e.target.closest(".texture-row");
     if (row) selectTexture(row.dataset.key).catch(err => toast(err.message, true, 7000));
