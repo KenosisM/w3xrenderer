@@ -249,6 +249,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
 .paint-state-tabs .state-tab.active {
   border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 700;
 }
+.paint-layer-tools { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.paint-layer-tools #paintLayerNote { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; }
+#paintColorRow { display: none !important; }
 .layer-list { margin-top: 6px; }
 .layer-row { display: flex; align-items: center; gap: 8px; padding: 9px 7px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; margin-bottom: 3px; }
 .layer-row:hover { background: #f7f9fc; }

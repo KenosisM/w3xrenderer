@@ -1062,8 +1062,7 @@ function syncRightPanel() {
   $("#sceneDir").innerHTML = rotationArrowOptions(sceneRotation, true);
   $("#sceneDirFree").value = sceneRotation;
   updateOffsetReadout();
-  $("#houseColor").value = p.houseColor || "#7B2FD1";
-  $("#houseColorHex").value = (p.houseColor || "#7B2FD1").toUpperCase();
+  syncPaintColorControls();
   const m3 = p.sourceKind === "m3";
   const addBlend = document.querySelector('#houseBlend option[value="add"]');
   const supportsAdd = p.sourceKind === "m3" || p.sourceKind === "vxl" || p.sourceKind === "vox";
@@ -1117,6 +1116,7 @@ function syncRightPanel() {
   }
   $("#renderResult").textContent = "";
   $("#jobBox").classList.add("hidden");
+  syncPaintColorControls();
 }
 
 async function loadParts(force = false) {
@@ -1659,6 +1659,60 @@ async function pollJob() {
 // paint tab
 // ---------------------------------------------------------------------------
 function paintTexture() { return (S.texturesData?.textures || []).find(t => t.key === S.selectedTextureKey) || null; }
+function paintLayerIsHouse() {
+  return (S.paint.state || "normal") === "normal";
+}
+function syncPaintColorControls() {
+  if (!S.project) return;
+  const house = paintLayerIsHouse();
+  const color = house ? (S.project.houseColor || "#7B2FD1") : (S.paint.color || "#1b1410");
+  const colorEl = $("#houseColor");
+  const hexEl = $("#houseColorHex");
+  if (colorEl) colorEl.value = color;
+  if (hexEl) hexEl.value = color.toUpperCase();
+  const fixedPalette = !!(S.project.palette && S.project.palette.fixed);
+  if (colorEl) colorEl.disabled = house && fixedPalette;
+  if (hexEl) hexEl.disabled = house && fixedPalette;
+  const title = $("#layerColorTitle");
+  if (title) title.textContent = house ? "所属色" : (S.paint.state === "light" ? "轻损颜色" : "重损颜色");
+  const note = $("#layerColorNote");
+  if (note) note.textContent = house
+    ? "直接修改色块或输入 #RRGGBB；修改后自动重建色盘 16–31。"
+    : "当前颜色用于手绘染黑、弹孔等；不会修改自动载入的 Diff 源图。";
+  const edit = $("#btnEditPalette");
+  if (edit) {
+    edit.style.display = house ? "" : "none";
+    edit.disabled = !house || !!(S.project.palette && S.project.palette.fixed);
+  }
+  const m3Row = $("#m3HouseChannelRow");
+  const m3Note = $("#m3HouseNote");
+  const m3 = house && S.project.sourceKind === "m3";
+  if (m3Row) m3Row.style.display = m3 ? "" : "none";
+  if (m3Note) m3Note.style.display = m3 ? "" : "none";
+  const blend = $("#houseBlend");
+  if (blend) blend.disabled = !house;
+  const paintRow = $("#paintColorRow");
+  if (paintRow) paintRow.style.display = "none";
+  const paintColor = $("#paintColor");
+  if (paintColor) paintColor.value = S.paint.color || "#1b1410";
+}
+function setPaintPickerColor(value) {
+  if (!S.project) return;
+  const v = String(value || "").trim().toUpperCase();
+  if (!/^#[0-9A-F]{6}$/.test(v)) return;
+  if (paintLayerIsHouse()) {
+    S.project.houseColor = v;
+    scheduleProjectSync();
+  } else {
+    S.paint.color = v;
+  }
+  if (S.activeTab === "paint") {
+    drawPaintDisplay();
+    updatePaintUI();
+  } else {
+    syncPaintColorControls();
+  }
+}
 function paintBaseUrl(key) {
   const t = (S.texturesData?.textures || []).find(x => x.key === key);
   const v = t?.base_version || S.project?.updatedAt || "";
@@ -1687,7 +1741,6 @@ async function loadPaintTab(force = false) {
   if (!S.project) {
     $("#paintTextureList").innerHTML = `<div class="empty">还没有打开模型。</div>`;
     $("#paintTextureCount").textContent = "";
-    $("#layerList").innerHTML = "";
     $("#paintTextureTitle").textContent = "";
     $("#paintCaption").textContent = "";
     $("#channelList").innerHTML = "";
@@ -1718,7 +1771,7 @@ async function loadPaintTab(force = false) {
 function renderPaintTextureList() {
   const textures = S.texturesData?.textures || [];
   const state = S.paint.state || "normal";
-  const stateLabel = { normal: "正常", light: "轻损", heavy: "重损" }[state] || state;
+  const stateLabel = { normal: "所属色", light: "轻损", heavy: "重损" }[state] || state;
   $("#paintTextureCount").textContent = `(${textures.length})`;
   if (!textures.length) {
     $("#paintTextureList").innerHTML = S.project?.sourceKind === "m3"
@@ -1781,6 +1834,7 @@ function renderPaintChannelList() {
 }
 
 function renderPaintLayerList() {
+  if (!$("#layerList")) return;
   const allLayers = S.texturesData?.layers || layerListForProject();
   const state = S.paint.state || "normal";
   const layers = state === "normal"
@@ -2012,8 +2066,8 @@ function updatePaintUI() {
   const tex = paintTexture();
   const layer = S.paint.layer;
   const state = S.paint.state || "normal";
-  const stateName = { normal: "正常", light: "轻损", heavy: "重损" }[state] || state;
-  $("#paintLayerNote").textContent = `当前标签：${stateName} · 可编辑层：${labels[layer] || LAYER_LABELS[layer] || layer} · 自动 Diff 只读，手绘层独立保存`;
+  const stateName = { normal: "所属色", light: "轻损", heavy: "重损" }[state] || state;
+  $("#paintLayerNote").textContent = `${stateName} · 自动 Diff 只读，手绘层独立保存`;
   $("#paintInfoBox").innerHTML = tex
     ? `<b>${esc(tex.key)}</b><br>底色：${tex.size ? tex.size[0] + "×" + tex.size[1] : "无"}<br>Normal：${tex.normal_name ? esc(tex.normal_name) : "无"}<br>Spec：${tex.spec_name ? esc(tex.spec_name) : "无"}<br>RecolorTexture：${tex.recolor_available ? esc(tex.recolor_name) : "无"}<br>所属色基准：${esc(S.project?.houseColor || "")}`
     : "请选择一张贴图。";
@@ -2022,30 +2076,23 @@ function updatePaintUI() {
   if (recolor) {
     recolor.disabled = !houseState || !(tex && tex.recolor_available);
     recolor.title = !houseState
-      ? "所属色只在“正常”标签单独绘制，和损伤贴图分开"
+    ? "所属色只在“所属色”标签单独绘制，和损伤贴图分开"
       : (tex && tex.recolor_available ? "用真实 RecolorTexture 的 alpha 预填所属色遮罩" : "当前贴图没有可用的真实 RecolorTexture");
   }
   const note = $("#recolorNote");
   if (note) note.textContent = !houseState
-    ? "当前为损伤贴图标签；所属色遮罩请切回“正常”标签单独绘制。"
+    ? "当前为损伤贴图标签；所属色遮罩请切回“所属色”标签单独绘制。"
     : (tex && tex.recolor_available
       ? `找到 ${tex.recolor_name}，可一键预填。`
       : "RA3 无真实 RecolorTexture；C&C3 / WTF 可用。请手绘。");
-  $("#paintColorRow").style.display = layer === "house" ? "none" : "inline-flex";
+  const paintColorRow = $("#paintColorRow");
+  if (paintColorRow) paintColorRow.style.display = "none";
   $("#paintColor").value = S.paint.color;
   const blendSelect = $("#houseBlend");
   if (blendSelect) {
     blendSelect.value = S.project?.houseBlend || "multiply";
     blendSelect.disabled = !houseState;
   }
-  $("#currentLayerSwatch").style.background = layer === "house" ? (S.project?.houseColor || "#7B2FD1") : (layer === "light" || layer === "empty_damaged" ? "#a07864" : "#6e594c");
-  $("#currentLayerName").textContent = labels[layer] || LAYER_LABELS[layer] || layer;
-  const exists = !!tex?.layers?.[layer];
-  let desc = LAYER_DESCS[layer] || "";
-  desc += layer === "house"
-    ? (exists ? " 已有所属色遮罩。" : " 尚未绘制所属色遮罩。")
-    : (exists ? " 已有手绘损伤层（会覆盖自动 Diff）。" : " 尚未手绘；渲染优先用自动损伤 Diff，没有则用正常图。");
-  $("#currentLayerDesc").textContent = desc;
   $("#toolBrush").classList.toggle("active", S.paint.tool === "brush");
   $("#toolEraser").classList.toggle("active", S.paint.tool === "eraser");
   $("#toolFill").classList.toggle("active", S.paint.tool === "fill");
@@ -2056,7 +2103,7 @@ function updatePaintUI() {
   const kind = buildingKind();
   const hint = $("#paintHintBox");
   if (S.project?.assetType === "building") {
-    hint.innerHTML = `<b>建筑绘制说明</b><br>· 三个标签：正常 / 轻损 / 重损；自动 Diff 只读展示，手绘层独立保存。<br>· 有些游戏没有破损贴图：轻损/重损标签会从正常图起手绘，可染黑、画弹孔等。<br>· 所属色遮罩只在“正常”标签绘制，和损伤贴图分开；渲染时所属色与损伤层独立参与。<br>· ${kind === "garrison" ? "可进驻建筑：0 空健康 / 1 空受损 / 2 进驻健康 / 3 进驻受损；4–7 为对应影子。" : "普通建筑：0 正常 / 1 轻损 / 2 重损；3–5 为对应影子。"}<br>· 影子形状默认复用正常/受损几何，不单独绘制。`;
+    hint.innerHTML = `<b>建筑绘制说明</b><br>· 三个标签：所属色 / 轻损 / 重损；自动 Diff 只读展示，手绘层独立保存。<br>· 所属色标签只画所属色遮罩；轻损/重损标签画损伤层，可染黑、画弹孔等。<br>· 有些游戏没有破损贴图：轻损/重损标签会从正常图起手绘；有自动 Diff 时只作为只读底图。<br>· ${kind === "garrison" ? "可进驻建筑：0 空健康 / 1 空受损 / 2 进驻健康 / 3 进驻受损；4–7 为对应影子。" : "普通建筑：0 正常 / 1 轻损 / 2 重损；3–5 为对应影子。"}<br>· 影子形状默认复用正常/受损几何，不单独绘制。`;
   } else {
     hint.innerHTML = `<b>绘制说明</b><br>· 画笔只写当前图层；切回渲染页会用同一份遮罩重新渲染。<br>· 所属色按“正片叠底”或“颜色”模式改色，下层纹理保持原样。<br>· 坦克/飞行器/步兵只有所属色遮罩；受损由建筑图层处理。<br>· RA3 没有可用的 RecolorTexture，请手绘所属色区域；C&amp;C3 / WTF 可一键预填。`;
   }
@@ -2066,6 +2113,7 @@ function updatePaintUI() {
     : `<div class="panel-note">坦克/飞行器/步兵单文件：所有动作的普通帧在前，影子帧在最后。<br>动作 → 方向 → 时间帧。所属色索引固定 16–31。</div>`;
   // layer list active state and existence text can change after saves.
   renderPaintLayerList();
+  syncPaintColorControls();
 }
 
 function currentPaintTexture() { return paintTexture(); }
@@ -3680,22 +3728,18 @@ function bindEvents() {
     commitPanChange();
   });
   $("#houseColor").addEventListener("input", e => {
-    if (!S.project) return;
-    S.project.houseColor = e.target.value.toUpperCase();
-    $("#houseColorHex").value = S.project.houseColor;
-    if (S.activeTab === "paint") { drawPaintDisplay(); updatePaintUI(); }
-    scheduleProjectSync();
+    setPaintPickerColor(e.target.value);
   });
   $("#houseColorHex").addEventListener("change", e => {
     if (!S.project) return;
     let v = e.target.value.trim();
     if (/^[0-9a-fA-F]{3}$/.test(v)) v = "#" + v.split("").map(c => c + c).join("");
-    if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast("颜色要用 #RRGGBB 格式", true); e.target.value = S.project.houseColor; return; }
-    S.project.houseColor = v.toUpperCase();
-    $("#houseColor").value = S.project.houseColor;
-    e.target.value = S.project.houseColor;
-    if (S.activeTab === "paint") { drawPaintDisplay(); updatePaintUI(); }
-    scheduleProjectSync();
+    if (!/^#[0-9a-fA-F]{6}$/.test(v)) {
+      toast("颜色要用 #RRGGBB 格式", true);
+      e.target.value = (paintLayerIsHouse() ? S.project.houseColor : S.paint.color).toUpperCase();
+      return;
+    }
+    setPaintPickerColor(v);
   });
   $("#m3HouseChannel").addEventListener("change", e => {
     if (!S.project) return;
@@ -3734,7 +3778,6 @@ function bindEvents() {
     scheduleProjectSync();
   });
   $("#btnEditPalette").addEventListener("click", () => setActiveTab("palette"));
-  $("#btnEditPalette2").addEventListener("click", () => setActiveTab("palette"));
   $("#toggleNormal").addEventListener("change", e => { if (S.project) { S.project.materials.normalMap = e.target.checked; scheduleProjectSync(); } });
   $("#toggleSpec").addEventListener("change", e => { if (S.project) { S.project.materials.specMap = e.target.checked; scheduleProjectSync(); } });
   $("#toggleEmissive").addEventListener("change", e => { if (S.project) { S.project.materials.emissive = e.target.checked; scheduleProjectSync(); } });
@@ -3817,10 +3860,6 @@ function bindEvents() {
   $("#paintTextureList").addEventListener("click", e => {
     const row = e.target.closest(".texture-row");
     if (row) selectTexture(row.dataset.key).catch(err => toast(err.message, true, 7000));
-  });
-  $("#layerList").addEventListener("click", e => {
-    const row = e.target.closest(".layer-row");
-    if (row) selectPaintLayer(row.dataset.layer).catch(err => toast(err.message, true, 7000));
   });
   $("#toolBrush").onclick = () => setPaintTool("brush");
   $("#toolEraser").onclick = () => setPaintTool("eraser");

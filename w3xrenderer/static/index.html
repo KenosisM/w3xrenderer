@@ -212,11 +212,15 @@
   <section class="tab-page" id="tab-paint">
     <aside class="panel clip-panel">
       <div class="panel-title">贴图 <span class="muted" id="paintTextureCount"></span></div>
-      <div class="panel-note">自动载入的贴图只读展示；所属色在右侧单独绘制，不与损伤贴图混在一起。</div>
+      <div class="panel-note">自动载入的贴图只读展示；所属色、轻损、重损三栏分开，不混在一起。</div>
       <div class="paint-state-tabs" id="paintStateTabs">
-        <button type="button" class="state-tab active" data-paint-state="normal">正常</button>
+        <button type="button" class="state-tab active" data-paint-state="normal">所属色</button>
         <button type="button" class="state-tab" data-paint-state="light">轻损</button>
         <button type="button" class="state-tab" data-paint-state="heavy">重损</button>
+      </div>
+      <div class="paint-layer-tools">
+        <span class="small muted" id="paintLayerNote"></span>
+        <button class="btn small" id="btnClearLayer">清除当前层</button>
       </div>
       <div id="paintTextureList" class="texture-list"></div>
       <div class="panel-title small-title">材质通道</div>
@@ -275,7 +279,7 @@
     </section>
 
     <aside class="panel right-panel">
-      <div class="panel-title">所属色</div>
+      <div class="panel-title" id="layerColorTitle">当前颜色</div>
       <div class="form-row">
         <input id="houseColor" type="color" value="#7B2FD1" class="color-input">
         <input id="houseColorHex" class="hex" type="text" maxlength="7" spellcheck="false">
@@ -291,12 +295,9 @@
           <option value="OFF">关闭</option>
         </select>
       </div>
-      <div class="panel-note">直接修改色块或输入 #RRGGBB；所属色遮罩在“正常”标签单独绘制，修改后自动重建色盘 16–31。</div>
+      <div class="panel-note" id="layerColorNote">直接修改色块或输入 #RRGGBB。</div>
       <div class="panel-note" id="m3HouseNote" style="display:none">SC2 贴图自带通道会作为所属色遮罩载入：Alpha 通道纯白=不涂，其余部分按非白程度涂所属色；载入后已自动预填遮罩，也可继续手绘修改。</div>
       <hr>
-      <div class="panel-title">图层</div>
-      <div class="panel-note" id="paintLayerNote"></div>
-      <div id="layerList" class="layer-list"></div>
       <div class="form-row">
         <label class="small muted">所属色混合</label>
         <select id="houseBlend" class="select" title="正片叠底保留纹理明暗；颜色模式用所属色的色相/饱和度替换底图，同时保留底图明度">
@@ -306,20 +307,6 @@
         </select>
       </div>
       <div class="panel-note">遮罩只决定改色区域；底层纹理文件不会被改写。</div>
-      <hr>
-      <div class="panel-title">当前图层</div>
-      <div class="current-layer">
-        <div class="layer-swatch" id="currentLayerSwatch"></div>
-        <div>
-          <div id="currentLayerName" class="strong"></div>
-          <div id="currentLayerDesc" class="panel-note"></div>
-        </div>
-      </div>
-      <div class="form-row">
-        <button class="btn small" id="btnClearLayer">清除当前层</button>
-        <button class="btn small" id="btnEditPalette2">编辑色盘…</button>
-      </div>
-      <div class="panel-note">遮罩随工程保存；渲染与导出使用同一份。</div>
       <hr>
       <div class="panel-title">帧映射对照</div>
       <div class="hint-box" id="frameMapBox"></div>
