@@ -1487,6 +1487,12 @@ class RenderWorker:
                 seen = set()
                 while node is not None and node.type != "TEX_IMAGE" and node not in seen:
                     seen.add(node)
+                    # M3 house colour inserts a MixRGB between the base image
+                    # and Base Color.  Follow its Color1 input back to the
+                    # diffuse image instead of its Fac/mask branch.
+                    if node.type == "MIX_RGB" and len(node.inputs) > 1 and node.inputs[1].is_linked:
+                        node = node.inputs[1].links[0].from_node
+                        continue
                     node = next(
                         (inp.links[0].from_node for inp in node.inputs if inp.is_linked),
                         None,
