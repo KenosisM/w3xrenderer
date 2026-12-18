@@ -127,25 +127,6 @@
       </div>
       <div class="panel-note">场景朝向用于旋转相机和灯光，不改变模型本体。模型自身的 XYZ 旋转用顶部“调整模型旋转”，可输入角度或拖动旋转方块。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
       <hr>
-      <div class="panel-title">所属色</div>
-      <div class="form-row">
-        <input id="houseColor" type="color" value="#7B2FD1" class="color-input">
-        <input id="houseColorHex" class="hex" type="text" maxlength="7" spellcheck="false">
-        <button class="btn small" id="btnEditPalette">编辑色盘…</button>
-      </div>
-      <div class="form-row" id="m3HouseChannelRow" style="display:none">
-        <label title="选择 SC2 贴图的哪一个自带通道作为所属色遮罩">SC2 所属色通道</label>
-        <select id="m3HouseChannel" class="select">
-          <option value="A">Alpha（非纯白）</option>
-          <option value="R">R</option>
-          <option value="G">G</option>
-          <option value="B">B</option>
-          <option value="OFF">关闭</option>
-        </select>
-      </div>
-      <div class="panel-note">点击色块或输入 #RRGGBB 可自定义所属色；修改后自动重建色盘 16–31。未涂所属色区域禁止使用 16–31。</div>
-      <div class="panel-note" id="m3HouseNote" style="display:none">SC2 贴图自带通道会直接用作所属色遮罩：Alpha 通道纯白=不涂，其余部分按非白程度涂所属色；不需要到“贴图绘制”里涂抹。</div>
-      <hr>
       <div class="panel-title">HD-2D</div>
       <label class="check block" id="hd2dRow" style="display:none"><input type="checkbox" id="toggleHd2d"> 启用 HD-2D 平滑渲染（VXL / VOX）</label>
       <div class="form-row" id="hd2dModeRow" style="display:none">
@@ -294,6 +275,25 @@
     </section>
 
     <aside class="panel right-panel">
+      <div class="panel-title">所属色</div>
+      <div class="form-row">
+        <input id="houseColor" type="color" value="#7B2FD1" class="color-input">
+        <input id="houseColorHex" class="hex" type="text" maxlength="7" spellcheck="false">
+        <button class="btn small" id="btnEditPalette">编辑色盘…</button>
+      </div>
+      <div class="form-row" id="m3HouseChannelRow" style="display:none">
+        <label title="选择 SC2 贴图的哪一个自带通道作为所属色遮罩">SC2 所属色通道</label>
+        <select id="m3HouseChannel" class="select">
+          <option value="A">Alpha（非纯白）</option>
+          <option value="R">R</option>
+          <option value="G">G</option>
+          <option value="B">B</option>
+          <option value="OFF">关闭</option>
+        </select>
+      </div>
+      <div class="panel-note">直接修改色块或输入 #RRGGBB；所属色遮罩在“正常”标签单独绘制，修改后自动重建色盘 16–31。</div>
+      <div class="panel-note" id="m3HouseNote" style="display:none">SC2 贴图自带通道会作为所属色遮罩载入：Alpha 通道纯白=不涂，其余部分按非白程度涂所属色；载入后已自动预填遮罩，也可继续手绘修改。</div>
+      <hr>
       <div class="panel-title">图层</div>
       <div class="panel-note" id="paintLayerNote"></div>
       <div id="layerList" class="layer-list"></div>

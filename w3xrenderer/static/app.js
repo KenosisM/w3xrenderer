@@ -3683,6 +3683,7 @@ function bindEvents() {
     if (!S.project) return;
     S.project.houseColor = e.target.value.toUpperCase();
     $("#houseColorHex").value = S.project.houseColor;
+    if (S.activeTab === "paint") { drawPaintDisplay(); updatePaintUI(); }
     scheduleProjectSync();
   });
   $("#houseColorHex").addEventListener("change", e => {
@@ -3693,6 +3694,7 @@ function bindEvents() {
     S.project.houseColor = v.toUpperCase();
     $("#houseColor").value = S.project.houseColor;
     e.target.value = S.project.houseColor;
+    if (S.activeTab === "paint") { drawPaintDisplay(); updatePaintUI(); }
     scheduleProjectSync();
   });
   $("#m3HouseChannel").addEventListener("change", e => {
