@@ -1448,8 +1448,9 @@ function renderTimeline() {
       <span class="chip gray" id="tlSpeed"></span>
     </div>
     <div class="tl-fields">
-      <label title="只给当前动作叠加的起始朝向，默认 ↑；与整体朝向相加">动作朝向</label>
+      <label title="只给当前动作叠加的模型旋转，X/Y/Z 可输入任意角度">动作旋转</label>
       <select id="tlRotation" class="select">${rotationArrowOptions(clip.rotation, true)}</select>
+      <label>Z</label>
       <input id="tlRotationFree" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotation)}" title="动作 Z 轴自由角度（度）" aria-label="动作 Z 轴自由角度">
       <label>X</label>
       <input id="tlRotationX" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotationX ?? 0)}" title="动作 X 轴自由角度（度）" aria-label="动作 X 轴自由角度">

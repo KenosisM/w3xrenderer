@@ -113,8 +113,9 @@
         <span id="modelScaleVal" class="value">1.00×</span>
       </div>
       <div class="form-row">
-        <label title="模型初始朝向的全局修正；把第一个方向调到 ↑ 即可。与动作朝向叠加">整体朝向</label>
+        <label title="模型本身的整体旋转，不旋转相机和灯光；X/Y/Z 可输入任意角度">整体旋转</label>
         <select id="sceneDir" class="select"></select>
+        <label>Z</label>
         <input id="sceneDirFree" type="number" class="num" min="0" max="359" step="0.1" title="Z 轴自由角度（度）" aria-label="整体 Z 轴自由角度">
         <label>X</label>
         <input id="sceneDirX" type="number" class="num" min="0" max="359" step="0.1" title="模型 X 轴自由角度（度）" aria-label="整体 X 轴自由角度">
@@ -127,7 +128,7 @@
         <span class="small muted" id="offsetReadout">在预览画面上拖动</span>
         <button class="btn small" id="btnCenter">归零</button>
       </div>
-      <div class="panel-note">整体朝向用于修正模型初始朝向，叠加在所有动作上；把第一个方向调到 ↑ 即可。动作朝向在帧选择器里单独设。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
+      <div class="panel-note">整体旋转作用于模型本身，不旋转相机和灯光；X/Y/Z 可输入任意角度，叠加在所有动作上。动作旋转在帧选择器里单独设。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
       <hr>
       <div class="panel-title">所属色</div>
       <div class="form-row">
