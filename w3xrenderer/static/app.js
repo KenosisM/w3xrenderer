@@ -828,6 +828,8 @@ function applyPreviewView() {
   if (url) {
     S.previewDataUrl = url;
     $("#previewImg").src = url;
+    const modalPreview = $("#modelRotPreview");
+    if (modalPreview) modalPreview.src = url;
     $("#emptyPreview").classList.add("hidden");
   }
 }
@@ -1187,7 +1189,8 @@ function buildPatch() {
         turretMode: p.turretMode === "building" ? "building" : "vehicle",
         m3AutoSplitTurret: p.m3AutoSplitTurret !== false,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
-    supersample: p.supersample, sceneRotation: p.sceneRotation, rotationMode: p.rotationMode,
+    supersample: p.supersample, sceneRotation: p.sceneRotation, modelRotationX: p.modelRotationX,
+    modelRotationY: p.modelRotationY, modelRotationZ: p.modelRotationZ, rotationMode: p.rotationMode,
     baseScene: p.baseScene, fullShadow: p.fullShadow, ignoredMeshes: p.ignoredMeshes || [],
   };
 }
@@ -2993,15 +2996,22 @@ function setModelRotation(x, y, z, refresh = true) {
   S.project.modelRotationY = rotationNumber(y);
   S.project.modelRotationZ = rotationNumber(z);
   updateModelRotationFields();
-  scheduleProjectSync();
-  if (refresh) requestPreview("draft");
+  if (refresh) {
+    if (S.saveTimer) {
+      clearTimeout(S.saveTimer);
+      S.saveTimer = null;
+    }
+    saveNow(false).then(() => requestPreview("draft", true, true)).catch(() => {});
+  } else {
+    scheduleProjectSync();
+  }
 }
 
 function bindModelRotationEvents() {
-  const canvas = $("#modelRotCube");
-  if (!canvas) return;
+  const stage = $("#modelRotStage");
+  if (!stage) return;
   let drag = null;
-  canvas.addEventListener("mousedown", e => {
+  stage.addEventListener("mousedown", e => {
     if (!S.project) return;
     const [x, y, z] = modelRotationVector();
     drag = { x: e.clientX, y: e.clientY, rx: x, ry: y, rz: z };
@@ -3019,10 +3029,14 @@ function bindModelRotationEvents() {
   window.addEventListener("mouseup", () => {
     if (drag) {
       drag = null;
-      requestPreview("draft");
+      if (S.saveTimer) {
+        clearTimeout(S.saveTimer);
+        S.saveTimer = null;
+      }
+      saveNow(false).then(() => requestPreview("draft", true, true)).catch(() => {});
     }
   });
-  canvas.addEventListener("wheel", e => {
+  stage.addEventListener("wheel", e => {
     if (!S.project) return;
     e.preventDefault();
     const [x, y, z] = modelRotationVector();
@@ -3047,7 +3061,10 @@ function bindModelRotationEvents() {
 async function showModelRotation() {
   if (!S.project) { toast("还没有打开工程", true); return; }
   openModal("调整模型旋转", `<div class="model-rot-wrap">
-    <canvas id="modelRotCube" width="320" height="320"></canvas>
+    <div class="model-rot-stage" id="modelRotStage">
+      <img id="modelRotPreview" alt="模型预览" draggable="false">
+      <canvas id="modelRotCube" width="220" height="220"></canvas>
+    </div>
     <div class="model-rot-panel">
       <div class="model-rot-axis"><label>X</label><input id="modelRotX" type="number" class="num" min="0" max="359" step="0.1" title="模型 X 轴旋转"></div>
       <div class="model-rot-axis"><label>Y</label><input id="modelRotY" type="number" class="num" min="0" max="359" step="0.1" title="模型 Y 轴旋转"></div>
@@ -3061,6 +3078,9 @@ async function showModelRotation() {
   </div>`);
   updateModelRotationFields();
   bindModelRotationEvents();
+  const modalPreview = $("#modelRotPreview");
+  if (modalPreview && S.previewDataUrl) modalPreview.src = S.previewDataUrl;
+  else requestPreview("draft", true, true);
 }
 
 async function openTopView() {
