@@ -273,7 +273,7 @@ def worker_script_path():
     return ROOT / "blender" / "worker.py"
 
 
-def _glb_texture_overrides(project: dict) -> dict:
+def _glb_texture_overrides(project: dict, damage_layer: str | None = None) -> dict:
     if project.get("sourceKind") != "m3":
         return {}
     out = {}
@@ -281,11 +281,30 @@ def _glb_texture_overrides(project: dict) -> dict:
         material = texture.get("glb_material") or texture.get("key")
         channels = {}
         for channel in ("diffuse", "normal", "emissive"):
-            path = channel_path(texture, channel)
+            if channel == "diffuse":
+                # M3/GLB also supports independent painted damage layers and
+                # auto damage diffuse maps; house colour is applied separately
+                # by the M3 material mask below.
+                comp = composite_texture(project, texture, house_color_on=False, damage_layer=damage_layer)
+                path = str(comp) if comp else channel_path(texture, channel)
+            else:
+                path = channel_path(texture, channel)
             if path and Path(path).is_file():
                 channels[channel] = path
         if material and channels:
             out[str(material)] = channels
+    return out
+
+
+def _glb_house_masks(project: dict) -> dict:
+    if project.get("sourceKind") != "m3":
+        return {}
+    out = {}
+    for texture in project.get("textures") or []:
+        material = texture.get("glb_material") or texture.get("key")
+        path = mask_path(project.get("id", ""), texture.get("key", ""), "house")
+        if material and path.is_file():
+            out[str(material)] = str(path)
     return out
 
 
@@ -308,6 +327,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
     if all_mesh_ids and not mesh_ids:
         raise BlenderError("所有模型部件都被忽略了")
     glb_overrides = _glb_texture_overrides(project)
+    glb_house_masks = _glb_house_masks(project)
     load_key = (project.get("sourceKind", "w3x") + "|" + project.get("primaryContainer", "") +
                 "|" + project.get("glbFile", "") + "|" + ",".join(mesh_ids) +
                 "|" + project.get("vxlFile", "") + "|" + project.get("hvaFile", "") +
@@ -321,6 +341,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)) +
                 "|" + json.dumps(glb_overrides, sort_keys=True) +
+                "|" + json.dumps(glb_house_masks, sort_keys=True) +
                 "|" + str(project.get("inputFormat", "")))
     with _WORKER_LOCK:
         if key in _WORKERS and _LOAD_KEYS.get(key) == load_key:
@@ -356,6 +377,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 project.get("m3AutoSplitTurret", True) and project.get("m3HasTurret", False)
             )
             payload["glb_texture_overrides"] = glb_overrides
+            payload["glb_house_masks"] = glb_house_masks
         elif source_kind in ("vxl", "vox"):
             if source_kind == "vox":
                 payload["vxl_file"] = str(work_dir / project["vxlFile"])
@@ -544,6 +566,11 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "vxl_palette": _render_palette(project, house_color_on),
         "vxl_part": part,
         "house_mask_map": _house_mask_map(project),
+        "glb_texture_overrides": (
+            _glb_texture_overrides(project, damage_layer)
+            if project.get("sourceKind") == "m3" else {}
+        ),
+        "glb_house_masks": _glb_house_masks(project) if project.get("sourceKind") == "m3" else {},
     }
 
 

@@ -148,6 +148,18 @@ def load_project(project_id: str) -> dict:
     if not path.is_file():
         raise FileNotFoundError("project not found: " + project_id)
     project = json.loads(path.read_text(encoding="utf-8"))
+    # Older M3/GLB projects were created before embedded material images were
+    # extracted.  Materialize them once so the paint tab can expose them.
+    if project.get("sourceKind") == "m3" and not project.get("textures"):
+        try:
+            glb = Path(project["workDir"]) / project["glbFile"]
+            if glb.is_file():
+                project["textures"] = m3src.read_glb_material_textures(
+                    glb, extract_dir=Path(project["workDir"]) / "textures",
+                )
+                save_project(project)
+        except Exception:
+            pass
     return project
 
 
@@ -224,7 +236,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
     animations = m3src.read_glb_animations(glb_path)
     turret_bones = m3src.read_glb_turret_bones(glb_path)
     has_turret = bool(turret_bones)
-    textures = m3src.read_glb_material_textures(glb_path) if direct_glb else []
+    textures = m3src.read_glb_material_textures(glb_path, extract_dir=work_dir / "textures")
     containers = [
         {"id": f.stem, "file": f.name, "hierarchy": f.stem}
         for f in files

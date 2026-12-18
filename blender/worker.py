@@ -314,6 +314,7 @@ class RenderWorker:
         self.m3_action_owner = None
         self.m3_action_owners = []
         self.m3_house_nodes = []
+        self.m3_house_masks = {}
         self.m3_root = None
         self.m3_part_objects = {}
         self.vxl_sections = []
@@ -346,6 +347,7 @@ class RenderWorker:
         self.m3_action_owner = None
         self.m3_action_owners = []
         self.m3_house_nodes = []
+        self.m3_house_masks = {}
         self.m3_root = None
         self.m3_part_objects = {}
         self.vxl_sections = []
@@ -1003,6 +1005,7 @@ class RenderWorker:
         self.min_z = 0.0
         self.objects = [{"obj": obj, "mesh_id": obj.name} for obj in meshes]
         self._apply_glb_texture_overrides(payload.get("glb_texture_overrides") or {})
+        self.m3_house_masks = payload.get("glb_house_masks") or {}
         self._prepare_m3_materials(meshes)
         self._prepare_m3_house_materials(meshes)
 
@@ -1134,11 +1137,26 @@ class RenderWorker:
             channel = str(payload.get("m3_house_channel") or "A").upper()
             by_name = {}
             if channel in ("A", "R", "G", "B"):
+                cache = {}
                 for rec in self.m3_house_nodes:
-                    by_name[rec["mat"].name] = self._mask_material_from_image(
-                        rec["mat"].name + "__house_mask",
-                        rec["image"].image, channel, invert=True,
-                    )
+                    mask_path = str(self.m3_house_masks.get(rec["mat"].name) or "")
+                    if mask_path and Path(mask_path).is_file():
+                        if mask_path not in cache:
+                            image = bpy.data.images.load(mask_path, check_existing=True)
+                            try:
+                                image.colorspace_settings.name = "Non-Color"
+                            except Exception:
+                                pass
+                            cache[mask_path] = image
+                        by_name[rec["mat"].name] = self._mask_material_from_image(
+                            rec["mat"].name + "__house_mask",
+                            cache[mask_path],
+                        )
+                    else:
+                        by_name[rec["mat"].name] = self._mask_material_from_image(
+                            rec["mat"].name + "__house_mask",
+                            rec["image"].image, channel, invert=True,
+                        )
             black = self._mask_material_from_image(
                 "M3_house_mask_black", None,
             )
@@ -1551,7 +1569,24 @@ class RenderWorker:
             nt = rec["nt"]
             for link in list(mix.inputs[0].links):
                 nt.links.remove(link)
-            if on and (channel == "A" or channel in names):
+            mask_node = None
+            mask_path = str(self.m3_house_masks.get(rec["mat"].name) or "")
+            if on and mask_path and Path(mask_path).is_file():
+                mask_node = rec.get("mask_node")
+                if mask_node is None:
+                    mask_node = nt.nodes.new("ShaderNodeTexImage")
+                    rec["mask_node"] = mask_node
+                try:
+                    mask_node.image = bpy.data.images.load(mask_path, check_existing=True)
+                    try:
+                        mask_node.image.colorspace_settings.name = "Non-Color"
+                    except Exception:
+                        pass
+                except Exception:
+                    mask_node = None
+            if mask_node is not None and mask_node.image is not None:
+                nt.links.new(mask_node.outputs["Color"], mix.inputs[0])
+            elif on and (channel == "A" or channel in names):
                 if channel == "A":
                     mask = rec["image"].outputs.get("Alpha")
                 else:
@@ -2420,6 +2455,8 @@ class RenderWorker:
             self._apply_vxl_frame(int(animation.get("frame", 0)) if animation else 0)
             self._set_vxl_part(str(payload.get("vxl_part") or "body"))
         elif self.source_kind == "m3":
+            self.m3_house_masks = payload.get("glb_house_masks") or {}
+            self._apply_glb_texture_overrides(payload.get("glb_texture_overrides") or {})
             self._apply_m3_house_color(payload)
             if animation and animation.get("action"):
                 self._apply_m3_action(str(animation["action"]), int(animation.get("frame", 0)))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import struct
 import subprocess
+import base64
 from pathlib import Path
 
 from .core import load_app_config, resolve_config_path
@@ -92,6 +93,79 @@ def _glb_json(path: Path) -> dict:
     raise M3Error("GLB has no JSON chunk: " + str(path))
 
 
+def _glb_chunks(path: Path) -> tuple[dict, bytes]:
+    data = Path(path).read_bytes()
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise M3Error("not a GLB file: " + str(path))
+    offset = 12
+    doc = None
+    binary = b""
+    while offset + 8 <= len(data):
+        length, chunk_type = struct.unpack_from("<I4s", data, offset)
+        offset += 8
+        chunk = data[offset:offset + length]
+        offset += length
+        if chunk_type == b"JSON":
+            doc = json.loads(chunk.rstrip(b"\x00").decode("utf-8"))
+        elif chunk_type == b"BIN\x00":
+            binary = chunk
+    if doc is None:
+        raise M3Error("GLB has no JSON chunk: " + str(path))
+    return doc, binary
+
+
+def _mime_ext(mime: str) -> str:
+    mime = (mime or "").lower()
+    if "dds" in mime:
+        return ".dds"
+    if "jpeg" in mime or "jpg" in mime:
+        return ".jpg"
+    if "webp" in mime:
+        return ".webp"
+    if "ktx" in mime:
+        return ".ktx2"
+    return ".png"
+
+
+def extract_glb_images(path: Path, out_dir: Path | None) -> dict[int, str]:
+    """Extract embedded GLB images to files so the paint UI can display/edit them."""
+    doc, binary = _glb_chunks(Path(path))
+    images = doc.get("images") or []
+    views = doc.get("bufferViews") or []
+    out = {}
+    for index, image in enumerate(images):
+        if not isinstance(image, dict):
+            continue
+        uri = str(image.get("uri") or "")
+        if uri and not uri.startswith("data:"):
+            candidate = Path(path).parent / uri
+            if candidate.is_file():
+                out[index] = str(candidate)
+                continue
+        try:
+            if uri.startswith("data:"):
+                raw = base64.b64decode(uri.split(",", 1)[1])
+            else:
+                view = views[int(image["bufferView"])]
+                start = int(view.get("byteOffset", 0) or 0)
+                length = int(view.get("byteLength", 0) or 0)
+                raw = binary[start:start + length]
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+        if not raw:
+            continue
+        if out_dir is not None:
+            out_dir = Path(out_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            name = str(image.get("name") or "")
+            stem = Path(name).stem if name else ("image_%d" % index)
+            target = out_dir / (stem + _mime_ext(str(image.get("mimeType") or "")))
+            if not target.is_file():
+                target.write_bytes(raw)
+            out[index] = str(target)
+    return out
+
+
 def read_glb_animations(path: Path) -> list[dict]:
     doc = _glb_json(Path(path))
     accessors = doc.get("accessors") or []
@@ -159,7 +233,7 @@ def read_glb_turret_bones(path: Path) -> list[str]:
     return sorted(str(nodes[i].get("name") or i) for i in selected)
 
 
-def read_glb_material_textures(path: Path) -> list[dict]:
+def read_glb_material_textures(path: Path, extract_dir: Path | None = None) -> list[dict]:
     """List glTF materials as manual texture-override entries.
 
     Direct GLB input cannot rely on SC2 texture-directory auto lookup; these
@@ -169,6 +243,7 @@ def read_glb_material_textures(path: Path) -> list[dict]:
     doc = _glb_json(Path(path))
     images = doc.get("images") or []
     textures = doc.get("textures") or []
+    extracted = extract_glb_images(Path(path), extract_dir) if extract_dir is not None else {}
 
     def image_name_for(texture_info):
         if not isinstance(texture_info, dict):
@@ -180,6 +255,17 @@ def read_glb_material_textures(path: Path) -> list[dict]:
             return ""
         name = str(image.get("name") or image.get("uri") or "")
         return Path(name).name if name else ("image_%d" % source)
+
+    def image_path_for(texture_info):
+        if not isinstance(texture_info, dict):
+            return ""
+        try:
+            source = int(textures[int(texture_info.get("index"))].get("source"))
+            if source in extracted:
+                return extracted[source]
+        except (IndexError, TypeError, ValueError, KeyError):
+            pass
+        return ""
 
     entries = []
     used = set()
@@ -195,13 +281,13 @@ def read_glb_material_textures(path: Path) -> list[dict]:
         entries.append({
             "key": key,
             "diffuse_name": image_name_for(pbr.get("baseColorTexture")),
-            "diffuse_path": "",
+            "diffuse_path": image_path_for(pbr.get("baseColorTexture")),
             "normal_name": image_name_for(material.get("normalTexture")),
-            "normal_path": "",
+            "normal_path": image_path_for(material.get("normalTexture")),
             "spec_name": "",
             "spec_path": "",
             "emissive_name": image_name_for(material.get("emissiveTexture")),
-            "emissive_path": "",
+            "emissive_path": image_path_for(material.get("emissiveTexture")),
             "alpha_path": "",
             "recolor_name": "",
             "recolor_path": "",
