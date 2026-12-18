@@ -28,12 +28,11 @@
 </header>
 
 <section class="sourcebar">
-  <label for="sourcePathPicker">源目录</label>
-  <button id="sourcePathPicker" class="path-picker" type="button" title="点击选择源目录">
-    <span class="path-text" id="sourcePathText">点击选择源目录…</span>
-    <span class="path-icon">📁</span>
-  </button>
-  <input id="sourcePath" type="hidden">
+  <label for="sourcePath">源目录</label>
+  <div class="source-path-field">
+    <input id="sourcePath" class="path-input" type="text" placeholder="输入或选择源目录…" autocomplete="off" spellcheck="false">
+    <button id="sourcePathPicker" class="path-browse" type="button" title="选择源目录">选择…</button>
+  </div>
   <label>SHP 类型</label>
   <div id="assetTypeGroup" class="segmented"></div>
   <label for="baseSceneSelect">基准场景</label>

@@ -398,12 +398,13 @@ def api_preview(pid: str, payload: dict = Body(default={})):
         preview_cache.cancel(pid)
     try:
         if p.get("assetType") == "building":
-            dcount = 32 if part == "turret" else 4
+            dcount = 32 if part == "turret" else 8
             direction = max(0, min(dcount - 1, int(payload.get("directionIndex", 0))))
             state = payload.get("state") or "normal"
             layer = tex.damage_layer_for_state(p, state)
+            preview_project = p if part == "turret" else {**p, "_previewDirectionCount": dcount}
             layers = rendering.render_preview_layers(
-                p, None, direction, 0, include_shadow, house_on, layer, quality=quality, part=part
+                preview_project, None, direction, 0, include_shadow, house_on, layer, quality=quality, part=part
             )
             data = rendering.preview_layers_payload(layers)
             return {
@@ -477,12 +478,13 @@ def api_top_view(pid: str, payload: dict = Body(default={})):
     try:
         preview_cache.cancel(pid)
         if p.get("assetType") == "building":
-            dcount = 32 if part == "turret" else 4
+            dcount = 32 if part == "turret" else 8
             direction = max(0, min(dcount - 1, int(payload.get("directionIndex", 0))))
             state = payload.get("state") or "normal"
             layer = tex.damage_layer_for_state(p, state)
+            preview_project = p if part == "turret" else {**p, "_previewDirectionCount": dcount}
             data = rendering.render_top_view(
-                p, None, direction, 0, house_on=house_on,
+                preview_project, None, direction, 0, house_on=house_on,
                 top_span=top_span, damage_layer=layer, part=part,
             )
             return {
@@ -516,12 +518,13 @@ def api_side_view(pid: str, payload: dict = Body(default={})):
     try:
         preview_cache.cancel(pid)
         if p.get("assetType") == "building":
-            dcount = 32 if part == "turret" else 4
+            dcount = 32 if part == "turret" else 8
             direction = max(0, min(dcount - 1, int(payload.get("directionIndex", 0))))
             state = payload.get("state") or "normal"
             layer = tex.damage_layer_for_state(p, state)
+            preview_project = p if part == "turret" else {**p, "_previewDirectionCount": dcount}
             data = rendering.render_side_view(
-                p, None, direction, 0, house_on=house_on,
+                preview_project, None, direction, 0, house_on=house_on,
                 damage_layer=layer, part=part,
             )
             return {

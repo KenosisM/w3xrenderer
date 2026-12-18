@@ -438,7 +438,9 @@ def yaw_offset(project: dict, clip: dict | None = None) -> float:
         # that direction 0 / the first SHP frame is up as well.
         if project.get("sourceKind") in ("vxl", "vox"):
             base += 180.0
-        base += float(project.get("sceneRotation", 0.0))
+    # Global rotation override applies to every asset type, including
+    # buildings.  The per-clip rotation is added below.
+    base += float(project.get("sceneRotation", 0.0))
     if clip is not None:
         base += float(clip.get("rotation", 0.0))
     return base
@@ -502,6 +504,11 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         yaw = turret_yaw_offset(project)
     else:
         direction_count = effective_direction_count(project, clip)
+        # Building output is fixed at 4 headings, but its interactive preview
+        # can still use 8.  The preview endpoint passes this transient field
+        # on a project copy; it is never persisted.
+        if clip is None and project.get("_previewDirectionCount"):
+            direction_count = int(project["_previewDirectionCount"])
         stored_direction = int(direction_index)
         # RA2Scripts' main entry script rotates infantry by -45 degrees per
         # direction and vehicles (including aircraft) by +45/+11.25, so the two

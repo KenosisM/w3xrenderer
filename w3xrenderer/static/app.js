@@ -489,7 +489,7 @@ function applyPreviewPan() {
 function effectiveDirectionCount() {
   if (!S.project) return 1;
   if (S.previewPart === "turret") return 32;
-  if (S.project.assetType === "building") return 4;
+  if (S.project.assetType === "building") return 8;
   return clipDirectionCount(selectedClip());
 }
 function directionArrowLabel(assetType, index, count, rotation = 0) {
@@ -578,12 +578,7 @@ function populateContainerSelect() {
 function setSourcePathValue(path) {
   const p = String(path || "").trim();
   $("#sourcePath").value = p;
-  const btn = $("#sourcePathPicker");
-  const text = $("#sourcePathText");
-  if (!btn || !text) return;
-  btn.classList.toggle("empty", !p);
-  text.textContent = p || "点击选择源目录…";
-  btn.title = p ? "点击更换源目录：" + p : "点击选择源目录";
+  $("#sourcePath").title = p || "输入或选择源目录";
 }
 function updateSourceBar() {
   const p = S.project;
@@ -892,7 +887,7 @@ function updatePreviewCaption() {
     : `快速模型预览（非成品：1/2 分辨率、1×、${shadowText}） · 点“渲染当前帧”看成品`;
   if (p.assetType === "building") {
     const state = buildStatesForProject().find(s => s.key === S.buildingState)?.label || S.buildingState;
-    $("#previewCaption").textContent = `${lead} · 方向 ${directionArrowLabel("building", S.directionIndex, 4, previewRotation())} · 状态：${state}${viewText}${cacheText}`;
+    $("#previewCaption").textContent = `${lead} · 方向 ${directionArrowLabel("building", S.directionIndex, 8, previewRotation())} · 状态：${state}${viewText}${cacheText}`;
   } else {
     const clip = selectedClip();
     const a = clip ? (clip.actionType || "—") : "—";
@@ -3306,6 +3301,12 @@ function bindEvents() {
   $("#btnAdjustHeight").onclick = openSideView;
   $("#btnRescan").onclick = () => scanProject();
   $("#sourcePathPicker").onclick = () => showDirBrowser($("#sourcePath").value);
+  $("#sourcePath").addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      scanProject();
+    }
+  });
   $("#containerSelect").addEventListener("change", async e => {
     const opt = e.target.selectedOptions[0];
     if (!S.project || !opt) return;
