@@ -1032,6 +1032,7 @@ function syncRightPanel() {
   if (renderAllBtn) {
     const building = p.assetType === "building";
     renderAllBtn.disabled = building;
+    renderAllBtn.classList.toggle("hidden", building);
     renderAllBtn.title = building ? "建筑已取消一键 4 向批量导出，请用“渲染当前帧”逐帧手动出图" : "";
   }
   const vxlTurret = p.sourceKind === "vxl" && !!p.turretFile;
