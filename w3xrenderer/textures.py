@@ -348,6 +348,44 @@ def prefill_house_from_recolor(project: dict, texture: dict) -> bool:
     return True
 
 
+def prefill_m3_house_mask(project: dict, texture: dict) -> bool:
+    """Bake the SC2 M3 built-in team-color channel into an editable mask."""
+    if project.get("sourceKind") != "m3":
+        return False
+    raw = channel_path(texture, "diffuse")
+    if not raw or not Path(raw).is_file():
+        return False
+    out = mask_path(project["id"], texture["key"], "house")
+    if out.is_file():
+        return False
+    channel = str(project.get("m3HouseChannel") or "A").strip().upper()
+    try:
+        im = Image.open(raw).convert("RGBA")
+        if channel == "A":
+            source = im.getchannel("A")
+        elif channel in ("R", "G", "B"):
+            source = im.getchannel(channel)
+        else:
+            return False
+        values = 255 - np.asarray(source, dtype=np.uint8)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(values, "L").save(out)
+        return True
+    except Exception:
+        return False
+
+
+def ensure_m3_house_masks(project: dict) -> int:
+    """Create missing M3 house masks from each material's built-in channel."""
+    if project.get("sourceKind") != "m3":
+        return 0
+    count = 0
+    for texture in project.get("textures") or []:
+        if prefill_m3_house_mask(project, texture):
+            count += 1
+    return count
+
+
 def mask_summary(project: dict, texture: dict) -> dict:
     pid = project["id"]
     out = {}

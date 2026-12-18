@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import m3 as m3src
 from . import palette as pal
+from . import textures as texsrc
 from . import vox as voxsrc
 from . import vxl as vxlsrc
 from . import w3d as w3dsrc
@@ -158,6 +159,11 @@ def load_project(project_id: str) -> dict:
                     glb, extract_dir=Path(project["workDir"]) / "textures",
                 )
                 save_project(project)
+        except Exception:
+            pass
+    if project.get("sourceKind") == "m3":
+        try:
+            texsrc.ensure_m3_house_masks(project)
         except Exception:
             pass
     return project
