@@ -2438,14 +2438,8 @@ class RenderWorker:
         # changing direction never translates the feet or the model.
         top_view = str(canvas.get("view") or "").lower() == "top"
         model_yaw = math.radians(yaw - didx * 360.0 / dcount)
-        if self.asset_type == "building" and not top_view:
-            # Buildings keep their canvas anchor fixed while turning for the
-            # four output headings: rotate the model itself, not the camera.
-            self.rig_orbit = -yaw
-            direction_model_yaw = -math.radians(didx * 360.0 / dcount)
-        else:
-            self.rig_orbit = 0.0 if top_view else -model_yaw
-            direction_model_yaw = 0.0
+        self.rig_orbit = 0.0 if top_view else -model_yaw
+        direction_model_yaw = 0.0
         model_angles = [
             math.radians(float(value)) for value in (list(model_rotation) + [0.0, 0.0, 0.0])[:3]
         ]

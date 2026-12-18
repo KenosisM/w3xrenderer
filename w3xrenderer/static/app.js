@@ -1028,6 +1028,12 @@ function syncRightPanel() {
    "#toggleHd2d", "#hd2dMode", "#hd2dPostStyle", "#hd2dOutlineWidth", "#hd2dColorThreshold",
    "#btnExportPreview", "#btnRenderFrame", "#previewView"].forEach(id => setDisabled(id, disable));
   if (!p) return;
+  const renderAllBtn = $("#btnRenderAll");
+  if (renderAllBtn) {
+    const building = p.assetType === "building";
+    renderAllBtn.disabled = building;
+    renderAllBtn.title = building ? "建筑已取消一键 4 向批量导出，请用“渲染当前帧”逐帧手动出图" : "";
+  }
   const vxlTurret = p.sourceKind === "vxl" && !!p.turretFile;
   const m3Turret = p.sourceKind === "m3" && !!p.m3HasTurret;
   const m3Auto = p.m3AutoSplitTurret !== false;
@@ -1356,7 +1362,7 @@ function renderBuildingPanelHtml() {
     <div class="frame-list">
       ${frames.map(f => `<div class="frame-list-row"><b>${f[0]}</b><span>${f[1]}</span></div>`).join("")}
     </div>
-    <div class="hint-box">工作动画组与建筑 INI 在后续阶段接入。当前版本可绘制所属色/受损遮罩并预览、导出主建筑 4 个方向。</div>
+    <div class="hint-box">工作动画组与建筑 INI 在后续阶段接入。建筑多向与受损状态请用“渲染当前帧”逐帧手动出图，不再提供一键 4 向批量导出。</div>
   </div>`;
 }
 
@@ -1418,7 +1424,7 @@ function renderTimeline() {
     const frames = BUILDING_FRAMES[kind];
     const state = buildStatesForProject().find(s => s.key === S.buildingState)?.label || S.buildingState;
     el.innerHTML = `<div class="tl-head"><span class="section-title">建筑主文件</span><span class="chip">${kind === "garrison" ? "可进驻 8 帧" : "普通 6 帧"}</span><span class="chip gray">预览状态：${esc(state)}</span></div>
-      <div class="tl-notes">导出按 4 个方向拆成 4 个文件，每个文件包含上表的完整帧结构。工作动画组与建筑 INI 暂未接入本版本。</div>`;
+      <div class="tl-notes">建筑仅支持当前帧手动渲染，不再一键输出 4 个方向。工作动画组与建筑 INI 暂未接入本版本。</div>`;
     return;
   }
   const clip = selectedClip();
@@ -1603,6 +1609,10 @@ function exportPreviewPng() {
 
 async function startRenderAll() {
   if (!S.project) return;
+  if (S.project.assetType === "building") {
+    toast("建筑已取消一键 4 向批量导出，请使用“渲染当前帧”逐帧手动出图", true, 7000);
+    return;
+  }
   if (S.saveTimer) { clearTimeout(S.saveTimer); S.saveTimer = null; }
   setBusy(true, "保存工程并启动渲染…");
   try {

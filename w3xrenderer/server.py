@@ -1501,6 +1501,8 @@ def _run_render_job(job: dict, project: dict):
 @app.post("/api/projects/{pid}/render")
 def api_render(pid: str, payload: dict = Body(default={})):
     p = _load(pid)
+    if p.get("assetType") == "building":
+        raise HTTPException(400, "建筑已取消一键 4 向批量导出，请使用“渲染当前帧”逐帧手动出图")
     preview_cache.cancel(pid)
     save_project(p)
     job = _new_job(pid, "render")
