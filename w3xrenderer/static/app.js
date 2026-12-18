@@ -526,19 +526,13 @@ function previewRotation() {
   const clip = selectedClip();
   return Number(S.project.sceneRotation || 0) + Number(clip?.rotation || 0);
 }
-function applySceneRotation(value, axis = "Z") {
+function applySceneRotation(value) {
   if (!S.project) return;
   const angle = rotationNumber(value);
-  if (axis === "X") {
-    S.project.sceneRotationX = angle;
-  } else if (axis === "Y") {
-    S.project.sceneRotationY = angle;
-  } else {
-    S.project.sceneRotation = angle;
-    const select = $("#sceneDir");
-    if (select) select.innerHTML = rotationArrowOptions(angle, true);
-  }
-  const field = $(axis === "X" ? "#sceneDirX" : axis === "Y" ? "#sceneDirY" : "#sceneDirFree");
+  S.project.sceneRotation = angle;
+  const select = $("#sceneDir");
+  if (select) select.innerHTML = rotationArrowOptions(angle, true);
+  const field = $("#sceneDirFree");
   if (field) field.value = angle;
   rebuildPreviewDirections();
   updatePreviewCaption();
@@ -1055,8 +1049,6 @@ function syncRightPanel() {
   const sceneRotation = rotationNumber(p.sceneRotation ?? 0);
   $("#sceneDir").innerHTML = rotationArrowOptions(sceneRotation, true);
   $("#sceneDirFree").value = sceneRotation;
-  $("#sceneDirX").value = rotationNumber(p.sceneRotationX ?? 0);
-  $("#sceneDirY").value = rotationNumber(p.sceneRotationY ?? 0);
   updateOffsetReadout();
   $("#houseColor").value = p.houseColor || "#7B2FD1";
   $("#houseColorHex").value = (p.houseColor || "#7B2FD1").toUpperCase();
@@ -1448,14 +1440,10 @@ function renderTimeline() {
       <span class="chip gray" id="tlSpeed"></span>
     </div>
     <div class="tl-fields">
-      <label title="只给当前动作叠加的模型旋转，X/Y/Z 可输入任意角度">动作旋转</label>
+      <label title="只给当前动作叠加的起始朝向；旋转相机和灯光，不改变模型本体">动作朝向</label>
       <select id="tlRotation" class="select">${rotationArrowOptions(clip.rotation, true)}</select>
       <label>Z</label>
       <input id="tlRotationFree" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotation)}" title="动作 Z 轴自由角度（度）" aria-label="动作 Z 轴自由角度">
-      <label>X</label>
-      <input id="tlRotationX" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotationX ?? 0)}" title="动作 X 轴自由角度（度）" aria-label="动作 X 轴自由角度">
-      <label>Y</label>
-      <input id="tlRotationY" type="number" class="num" min="0" max="359" step="0.1" value="${rotationNumber(clip.rotationY ?? 0)}" title="动作 Y 轴自由角度（度）" aria-label="动作 Y 轴自由角度">
       <label title="当前动作渲染多少个方向帧；继承项目 = 使用项目方向数（步兵通常 8，坦克/飞行器通常 32）。">方向数</label><select id="tlDirections" class="select">${dirOptions}</select>
 <label class="check" title="勾选后当前动作使用独立的 XY 偏移和离地高度；不勾选则继承项目的画布平移/高度。"><input type="checkbox" id="tlOffsetOverride" ${clip.offsetOverride ? "checked" : ""}> 覆盖画布平移 / 高度</label>
       <span class="small muted">勾选后在预览画面拖动当前动作偏移</span>
@@ -1553,20 +1541,12 @@ function onTimelineFieldChange(target) {
     rebuildPreviewDirections();
     scheduleProjectSync();
     renderClipPanel();
-  } else if (["tlRotation", "tlRotationFree", "tlRotationX", "tlRotationY"].includes(target.id)) {
-    const isX = target.id === "tlRotationX";
-    const isY = target.id === "tlRotationY";
-    if (isX) clip.rotationX = rotationNumber(target.value);
-    else if (isY) clip.rotationY = rotationNumber(target.value);
-    else clip.rotation = rotationNumber(target.value);
+  } else if (target.id === "tlRotation" || target.id === "tlRotationFree") {
+    clip.rotation = rotationNumber(target.value);
     const rotationSelect = $("#tlRotation");
     if (rotationSelect) rotationSelect.innerHTML = rotationArrowOptions(clip.rotation, true);
     const rotationFree = $("#tlRotationFree");
     if (rotationFree) rotationFree.value = rotationNumber(clip.rotation);
-    const rotationX = $("#tlRotationX");
-    if (rotationX) rotationX.value = rotationNumber(clip.rotationX ?? 0);
-    const rotationY = $("#tlRotationY");
-    if (rotationY) rotationY.value = rotationNumber(clip.rotationY ?? 0);
     rebuildPreviewDirections();
     updatePreviewCaption();
     scheduleProjectSync();
@@ -2943,6 +2923,146 @@ function bindTopViewEvents() {
   stage.addEventListener("pointercancel", finish);
 }
 
+function modelRotationVector() {
+  const p = S.project || {};
+  return [
+    rotationNumber(p.modelRotationX ?? 0),
+    rotationNumber(p.modelRotationY ?? 0),
+    rotationNumber(p.modelRotationZ ?? 0),
+  ];
+}
+
+function drawModelRotationCube() {
+  const canvas = $("#modelRotCube");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2;
+  ctx.clearRect(0, 0, w, h);
+  const [rx, ry, rz] = modelRotationVector().map(v => v * Math.PI / 180);
+  const rotate = (x, y, z) => {
+    const cx1 = Math.cos(rx), sx1 = Math.sin(rx);
+    const cy1 = Math.cos(ry), sy1 = Math.sin(ry);
+    const cz1 = Math.cos(rz), sz1 = Math.sin(rz);
+    let y1 = y * cx1 - z * sx1;
+    let z1 = y * sx1 + z * cx1;
+    let x2 = x * cy1 + z1 * sy1;
+    let z2 = -x * sy1 + z1 * cy1;
+    return [x2 * cz1 - y1 * sz1, x2 * sz1 + y1 * cz1, z2];
+  };
+  const project = (p, scale = 76) => [cx + p[0] * scale, cy - p[1] * scale];
+  const cube = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) cube.push(rotate(x, y, z));
+  const edges = [[0,1],[0,2],[0,4],[1,3],[1,5],[2,3],[2,6],[3,7],[4,5],[4,6],[5,7],[6,7]];
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#9fb0c4";
+  ctx.beginPath();
+  for (const [a, b] of edges) {
+    const p1 = project(cube[a]), p2 = project(cube[b]);
+    ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]);
+  }
+  ctx.stroke();
+  const axes = [
+    [rotate(1.65, 0, 0), "#e05a5a", "X"],
+    [rotate(0, 1.65, 0), "#45a85a", "Y"],
+    [rotate(0, 0, 1.65), "#4f7ee0", "Z"],
+  ];
+  for (const [p, color, label] of axes) {
+    const q = project(p);
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(q[0], q[1]); ctx.stroke();
+    ctx.fillStyle = color; ctx.font = "bold 14px sans-serif";
+    ctx.fillText(label, q[0] + 5, q[1] - 5);
+  }
+  ctx.fillStyle = "#334155"; ctx.font = "12px sans-serif";
+  ctx.fillText("拖动：X/Y；Shift+拖动：Z；滚轮：Z", 12, h - 12);
+}
+
+function updateModelRotationFields() {
+  const [x, y, z] = modelRotationVector();
+  const values = { X: x, Y: y, Z: z };
+  for (const axis of ["X", "Y", "Z"]) {
+    const el = $("#modelRot" + axis);
+    if (el) el.value = values[axis];
+  }
+  drawModelRotationCube();
+}
+
+function setModelRotation(x, y, z, refresh = true) {
+  if (!S.project) return;
+  S.project.modelRotationX = rotationNumber(x);
+  S.project.modelRotationY = rotationNumber(y);
+  S.project.modelRotationZ = rotationNumber(z);
+  updateModelRotationFields();
+  scheduleProjectSync();
+  if (refresh) requestPreview("draft");
+}
+
+function bindModelRotationEvents() {
+  const canvas = $("#modelRotCube");
+  if (!canvas) return;
+  let drag = null;
+  canvas.addEventListener("mousedown", e => {
+    if (!S.project) return;
+    const [x, y, z] = modelRotationVector();
+    drag = { x: e.clientX, y: e.clientY, rx: x, ry: y, rz: z };
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", e => {
+    if (!drag || !S.project) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (e.shiftKey) {
+      setModelRotation(drag.rx, drag.ry, drag.rz + dx * 0.5, false);
+    } else {
+      setModelRotation(drag.rx + dy * 0.5, drag.ry + dx * 0.5, drag.rz, false);
+    }
+  });
+  window.addEventListener("mouseup", () => {
+    if (drag) {
+      drag = null;
+      requestPreview("draft");
+    }
+  });
+  canvas.addEventListener("wheel", e => {
+    if (!S.project) return;
+    e.preventDefault();
+    const [x, y, z] = modelRotationVector();
+    setModelRotation(x, y, z + Math.sign(e.deltaY) * 5);
+  }, { passive: false });
+  for (const axis of ["X", "Y", "Z"]) {
+    const el = $("#modelRot" + axis);
+    if (el) el.addEventListener("change", () => {
+      const [x, y, z] = modelRotationVector();
+      const v = Number(el.value) || 0;
+      if (axis === "X") setModelRotation(v, y, z);
+      else if (axis === "Y") setModelRotation(x, v, z);
+      else setModelRotation(x, y, v);
+    });
+  }
+  const reset = $("#modelRotReset");
+  if (reset) reset.onclick = () => setModelRotation(0, 0, 0);
+  const done = $("#modelRotDone");
+  if (done) done.onclick = closeModal;
+}
+
+async function showModelRotation() {
+  if (!S.project) { toast("还没有打开工程", true); return; }
+  openModal("调整模型旋转", `<div class="model-rot-wrap">
+    <canvas id="modelRotCube" width="320" height="320"></canvas>
+    <div class="model-rot-panel">
+      <div class="model-rot-axis"><label>X</label><input id="modelRotX" type="number" class="num" min="0" max="359" step="0.1" title="模型 X 轴旋转"></div>
+      <div class="model-rot-axis"><label>Y</label><input id="modelRotY" type="number" class="num" min="0" max="359" step="0.1" title="模型 Y 轴旋转"></div>
+      <div class="model-rot-axis"><label>Z</label><input id="modelRotZ" type="number" class="num" min="0" max="359" step="0.1" title="模型 Z 轴旋转"></div>
+      <div class="model-rot-buttons">
+        <button class="btn small" id="modelRotReset">归零</button>
+        <button class="btn primary small" id="modelRotDone">完成</button>
+      </div>
+      <div class="panel-note">这里旋转模型本体，不旋转相机和灯光。拖动方块可用 X/Y 旋转，Shift+拖动或滚轮控制 Z；也可直接输入三个轴的角度。</div>
+    </div>
+  </div>`);
+  updateModelRotationFields();
+  bindModelRotationEvents();
+}
+
 async function openTopView() {
   if (!S.project) { toast("还没有打开工程", true); return; }
   if (S.saveTimer) {
@@ -3348,6 +3468,7 @@ function bindEvents() {
   $("#btnOpenProject").onclick = showProjects;
   $("#btnAdjustPosition").onclick = openTopView;
   $("#btnAdjustHeight").onclick = openSideView;
+  $("#btnAdjustRotation").onclick = showModelRotation;
   $("#btnRescan").onclick = () => scanProject();
   $("#sourcePathPicker").onclick = () => showDirBrowser($("#sourcePath").value);
   $("#sourcePath").addEventListener("keydown", e => {
@@ -3469,12 +3590,6 @@ function bindEvents() {
   });
   $("#sceneDirFree").addEventListener("change", e => {
     applySceneRotation(e.target.value);
-  });
-  $("#sceneDirX").addEventListener("change", e => {
-    applySceneRotation(e.target.value, "X");
-  });
-  $("#sceneDirY").addEventListener("change", e => {
-    applySceneRotation(e.target.value, "Y");
   });
   $("#btnCenter").addEventListener("click", () => {
     if (!S.project) return;
@@ -3601,7 +3716,7 @@ function bindEvents() {
   });
   $("#timelinePanel").addEventListener("change", e => {
     if (["tlAction", "tlEnable", "tlLoop", "tlStart", "tlEnd", "tlOut",
-         "tlDirections", "tlRotation", "tlRotationFree", "tlRotationX", "tlRotationY", "tlOffsetOverride", "tlSeqDir"].includes(e.target.id)) onTimelineFieldChange(e.target);
+         "tlDirections", "tlRotation", "tlRotationFree", "tlOffsetOverride", "tlSeqDir"].includes(e.target.id)) onTimelineFieldChange(e.target);
   });
   $("#timelinePanel").addEventListener("click", e => {
     if (e.target.id === "tlPlay") togglePlayback();

@@ -315,6 +315,21 @@ hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
 .modal-box { background: #fff; border-radius: 9px; width: min(760px, 92vw); max-height: 82vh; display: flex; flex-direction: column; box-shadow: 0 12px 40px rgba(0,0,0,.3); overflow: hidden; }
 .modal-head { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; font-weight: 700; }
 .modal-body { padding: 12px 16px; overflow: auto; }
+.model-rot-wrap { display: flex; align-items: flex-start; gap: 18px; }
+#modelRotCube {
+  flex: none; width: 320px; height: 320px; border: 1px solid var(--border);
+  border-radius: 8px; background: #f8fafc; cursor: grab; touch-action: none;
+}
+#modelRotCube:active { cursor: grabbing; }
+.model-rot-panel { flex: 1; min-width: 180px; }
+.model-rot-axis { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.model-rot-axis label { width: 20px; font-weight: 700; }
+.model-rot-axis input { flex: 1; }
+.model-rot-buttons { display: flex; gap: 8px; margin: 12px 0; }
+@media (max-width: 640px) {
+  .model-rot-wrap { flex-direction: column; align-items: center; }
+  #modelRotCube { width: 260px; height: 260px; }
+}
 .single-frame-preview { display: flex; align-items: center; justify-content: center; min-height: 240px; padding: 8px; }
 .single-frame-preview img { max-width: 100%; max-height: 70vh; width: auto; height: auto; display: block; }
 .topview-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }

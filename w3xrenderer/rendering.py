@@ -438,9 +438,11 @@ def yaw_offset(project: dict, clip: dict | None = None) -> float:
         # that direction 0 / the first SHP frame is up as well.
         if project.get("sourceKind") in ("vxl", "vox"):
             base += 180.0
-    # Free XYZ model rotation is sent separately and applied to the model
-    # root by the Blender worker.  Only the asset/direction base yaw remains
-    # here; do not rotate the camera/lights for model rotation.
+    # Scene-level yaw: this rotates the camera/light rig, not the model.
+    # Model XYZ rotation is sent separately as model_rotation.
+    base += float(project.get("sceneRotation", 0.0) or 0.0)
+    if clip is not None:
+        base += float(clip.get("rotation", 0.0) or 0.0)
     return base
 
 
@@ -451,7 +453,7 @@ def turret_yaw_offset(project: dict) -> float:
     advance clockwise while building turrets advance counter-clockwise.
     """
     if project.get("sourceKind") in ("vxl", "vox"):
-        return 90.0 + 180.0
+        return 90.0 + 180.0 + float(project.get("sceneRotation", 0.0) or 0.0)
     return yaw_offset(project, None)
 
 
@@ -524,11 +526,10 @@ def _render_payload(project, clip, material_map, animation, direction_index, kin
         "count": direction_count,
         "yaw_offset": yaw,
     }
-    clip_rotation = clip or {}
     model_rotation = [
-        float(project.get("sceneRotationX", 0.0) or 0.0) + float(clip_rotation.get("rotationX", 0.0) or 0.0),
-        float(project.get("sceneRotationY", 0.0) or 0.0) + float(clip_rotation.get("rotationY", 0.0) or 0.0),
-        float(project.get("sceneRotation", 0.0) or 0.0) + float(clip_rotation.get("rotation", 0.0) or 0.0),
+        float(project.get("modelRotationX", 0.0) or 0.0),
+        float(project.get("modelRotationY", 0.0) or 0.0),
+        float(project.get("modelRotationZ", 0.0) or 0.0),
     ]
     return {
         "output": str(output), "kind": kind, "canvas": canvas,

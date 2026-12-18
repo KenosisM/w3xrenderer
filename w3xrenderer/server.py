@@ -360,7 +360,7 @@ def api_project_parts(pid: str):
 def api_project_patch(pid: str, payload: dict = Body(...)):
     p = _load(pid)
     allowed = {"canvas", "houseColor", "materials", "clips", "directions", "supersample",
-               "building", "palette", "output", "warnings", "name", "sceneRotation", "sceneRotationX", "sceneRotationY", "rotationMode",
+               "building", "palette", "output", "warnings", "name", "sceneRotation", "modelRotationX", "modelRotationY", "modelRotationZ", "rotationMode",
                    "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel",
                    "hd2d", "hd2dOutlineWidth", "hd2dColorThreshold", "hd2dMode", "hd2dPostStyle",
                    "turretMode", "m3AutoSplitTurret"}

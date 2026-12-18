@@ -22,6 +22,7 @@
   <div class="top-actions">
     <button class="btn" id="btnAdjustPosition" title="用俯视图调整模型相对原点的地面位置">调整模型位置</button>
     <button class="btn" id="btnAdjustHeight" title="用侧视图调整模型离地高度，并明确标出地面位置">调整高度（侧视）</button>
+    <button class="btn" id="btnAdjustRotation" title="自由旋转模型本体 XYZ，不旋转相机和灯光">调整模型旋转</button>
     <button class="btn" id="btnOpenProject">打开工程</button>
     <button class="btn" id="btnSaveProject">保存工程</button>
   </div>
@@ -113,14 +114,10 @@
         <span id="modelScaleVal" class="value">1.00×</span>
       </div>
       <div class="form-row">
-        <label title="模型本身的整体旋转，不旋转相机和灯光；X/Y/Z 可输入任意角度">整体旋转</label>
+        <label title="场景/相机整体朝向；旋转相机和灯光，不旋转模型本体">场景朝向</label>
         <select id="sceneDir" class="select"></select>
         <label>Z</label>
-        <input id="sceneDirFree" type="number" class="num" min="0" max="359" step="0.1" title="Z 轴自由角度（度）" aria-label="整体 Z 轴自由角度">
-        <label>X</label>
-        <input id="sceneDirX" type="number" class="num" min="0" max="359" step="0.1" title="模型 X 轴自由角度（度）" aria-label="整体 X 轴自由角度">
-        <label>Y</label>
-        <input id="sceneDirY" type="number" class="num" min="0" max="359" step="0.1" title="模型 Y 轴自由角度（度）" aria-label="整体 Y 轴自由角度">
+        <input id="sceneDirFree" type="number" class="num" min="0" max="359" step="0.1" title="场景 Z 轴自由角度（度）" aria-label="场景 Z 轴自由角度">
         <span class="small muted">所有动作</span>
       </div>
       <div class="form-row">
@@ -128,7 +125,7 @@
         <span class="small muted" id="offsetReadout">在预览画面上拖动</span>
         <button class="btn small" id="btnCenter">归零</button>
       </div>
-      <div class="panel-note">整体旋转作用于模型本身，不旋转相机和灯光；X/Y/Z 可输入任意角度，叠加在所有动作上。动作旋转在帧选择器里单独设。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
+      <div class="panel-note">场景朝向用于旋转相机和灯光，不改变模型本体。模型自身的 XYZ 旋转用顶部“调整模型旋转”，可输入角度或拖动旋转方块。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
       <hr>
       <div class="panel-title">所属色</div>
       <div class="form-row">
