@@ -26,6 +26,11 @@ let model = null;
 let modelGroup = null;
 let materialByName = new Map();
 let meshByName = new Map();
+let mixer = null;
+let actions = new Map();
+let activeAction = null;
+let activeActionName = "";
+let lastFrameTime = performance.now();
 let currentId = "";
 let currentProject = null;
 let userYaw = 0;
@@ -71,6 +76,11 @@ function disposeModel() {
   model = null;
   materialByName = new Map();
   meshByName = new Map();
+  if (mixer) mixer.stopAllAction();
+  mixer = null;
+  actions = new Map();
+  activeAction = null;
+  activeActionName = "";
 }
 async function load(project) {
   const kind = project?.sourceKind || "w3x";
@@ -100,6 +110,11 @@ async function load(project) {
   modelRadius.value = Math.max(size.x, size.y, size.z, 1) * 0.5;
   materialByName = new Map();
   meshByName = new Map();
+  if (mixer) mixer.stopAllAction();
+  mixer = null;
+  actions = new Map();
+  activeAction = null;
+  activeActionName = "";
   model.traverse(obj => {
     if (!obj.isMesh) return;
     if (obj.name) meshByName.set(meshKey(obj.name), obj);
@@ -116,6 +131,10 @@ async function load(project) {
       }
     }
   });
+  if (gltf.animations && gltf.animations.length) {
+    mixer = new THREE.AnimationMixer(model);
+    actions = new Map(gltf.animations.map(clip => [clip.name, mixer.clipAction(clip)]));
+  }
   await refreshTextures();
   window.dispatchEvent(new CustomEvent("live3d-loaded"));
   return true;
@@ -205,12 +224,47 @@ function render() {
     );
     camera.lookAt(0, 0, 0);
   }
+  if (mixer && actions.size) {
+    const target = desiredAnimationName(project, state);
+    if (target && target !== activeActionName) {
+      const next = actions.get(target) || actions.values().next().value;
+      if (next) {
+        if (activeAction) activeAction.fadeOut(0.12);
+        activeAction = next;
+        activeActionName = target;
+        activeAction.reset().fadeIn(0.12).play();
+      }
+    }
+    const now = performance.now();
+    const dt = Math.min(0.08, Math.max(0, (now - lastFrameTime) / 1000));
+    lastFrameTime = now;
+    mixer.update(dt);
+  } else {
+    lastFrameTime = performance.now();
+  }
   renderer.render(scene, camera);
+}
+
+function desiredAnimationName(project, state) {
+  if (!project) return "";
+  const clips = project.clips || [];
+  let clip = null;
+  if (project.assetType === "building") {
+    clip = clips.find(c => c.m3Idle) || clips[0] || null;
+  } else {
+    clip = clips.find(c => c.uid === state?.selectedClipUid) ||
+      clips.find(c => c.m3Idle) || clips[0] || null;
+  }
+  if (!clip) return "";
+  if (actions.has(clip.id)) return clip.id;
+  if (clip.uid && actions.has(clip.uid)) return clip.uid;
+  return actions.keys().next().value || "";
 }
 
 if (canvas) {
   canvas.addEventListener("pointerdown", e => {
     if (e.button !== 0) return;
+    e.stopPropagation();
     drag = { x: e.clientX, y: e.clientY };
     canvas.setPointerCapture?.(e.pointerId);
     e.preventDefault();
@@ -225,11 +279,15 @@ if (canvas) {
   });
   canvas.addEventListener("pointerup", () => { drag = null; });
   canvas.addEventListener("pointercancel", () => { drag = null; });
+  canvas.addEventListener("lostpointercapture", () => { drag = null; });
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
     distanceScale = Math.max(0.25, Math.min(5, distanceScale * (e.deltaY > 0 ? 1.12 : 0.89)));
   }, { passive: false });
 }
+window.addEventListener("pointerup", () => { drag = null; });
+window.addEventListener("pointercancel", () => { drag = null; });
+window.addEventListener("blur", () => { drag = null; });
 
 window.Live3D = {
   isReady: true,

@@ -4056,6 +4056,7 @@ function bindPreviewPan() {
   const frame = $("#previewFrame");
   if (!frame) return;
   frame.addEventListener("pointerdown", e => {
+    if (S.live3d.enabled && live3dSupported()) return;
     if (e.button !== 0 || !S.project || !S.previewDataUrl) return;
     const img = $("#previewImg");
     if (!img || !img.naturalWidth) return;
