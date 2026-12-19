@@ -104,9 +104,8 @@ function disposeModel() {
   activeActionName = "";
 }
 async function load(project) {
-  const kind = project?.sourceKind || "w3x";
   if (!project || !project.id ||
-      !(project.glbFile || kind === "w3x") || !renderer) return false;
+      !project.glbFile || !renderer) return false;
   if (currentId === project.id && modelGroup) {
     currentProject = project;
     await refreshTextures();
