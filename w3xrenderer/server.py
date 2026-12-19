@@ -1625,3 +1625,35 @@ def api_job_cancel(job_id: str):
 def _shutdown():
     for pid in {key[0] for key in list(rendering._WORKERS.keys())}:
         _closed_worker(pid)
+    _cleanup_transient_cache()
+
+
+def _cleanup_transient_cache():
+    """Drop regenerable render/composite caches on shutdown.
+
+    ``cache/work`` is intentionally kept: existing project.json files refer
+    to their work copies (source containers, converted GLB, extracted
+    textures), so deleting it would break opened projects.  Only the
+    regenerated live-preview GLBs inside work are removed.
+    """
+    cache = data_root() / "cache"
+    for name in (
+        "previews", "composited", "textures", "render_tmp",
+        "palette_extract", "export_pal", "w3d_convert",
+        "blender_user", "w3d_blender_user",
+    ):
+        shutil.rmtree(cache / name, ignore_errors=True)
+    work = cache / "work"
+    if work.is_dir():
+        for path in work.glob("*/live_preview*.glb"):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+@app.on_event("startup")
+def _startup():
+    # Recover disk space even if the previous console was closed forcefully
+    # and its shutdown handler could not run.
+    _cleanup_transient_cache()
