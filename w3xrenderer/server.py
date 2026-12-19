@@ -631,7 +631,7 @@ def api_texture_base(pid: str, key: str):
 
 
 @app.get("/api/projects/{pid}/model.glb")
-def api_project_model_glb(pid: str):
+def api_project_model_glb(pid: str, clip: str | None = None):
     """Serve the converted GLB used by the real-time 3D preview."""
     p = _load(pid)
     rel = str(p.get("glbFile") or "")
@@ -640,11 +640,31 @@ def api_project_model_glb(pid: str):
         source_kind = p.get("sourceKind") or "w3x"
         if source_kind not in ("w3x", "vxl", "vox"):
             raise HTTPException(404, "this project has no GLB preview model")
-        path = Path(p.get("workDir") or "") / "live_preview.glb"
+        safe_clip = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in (clip or "all"))
+        path = Path(p.get("workDir") or "") / f"live_preview_{safe_clip}.glb"
         if not path.is_file():
             try:
                 worker = rendering.get_worker(p)
-                worker.call("export_glb", {"output": str(path)}, timeout=240)
+                material_map = tex.build_material_map(p, house_color_on=True, damage_layer=None)
+                animations = []
+                for clip_entry in p.get("clips") or []:
+                    if clip and (clip_entry.get("id") or "") != clip:
+                        continue
+                    if not clip_entry.get("file"):
+                        continue
+                    animations.append({
+                        "name": clip_entry.get("id") or clip_entry.get("actionType") or "",
+                        "file": clip_entry.get("file"),
+                        "start": int(clip_entry.get("sourceStart", 0) or 0),
+                        "end": int(clip_entry.get("sourceEnd", clip_entry.get("sourceStart", 0)) or 0),
+                    })
+                worker.call("export_glb", {
+                    "output": str(path),
+                    "material_textures": material_map,
+                    "materials": p.get("materials") or {},
+                    "animations": animations,
+                }, timeout=600)
+                rendering.close_worker(p["id"])
             except Exception as exc:
                 raise HTTPException(500, "GLB preview export failed: " + str(exc))
     if not path.is_file():

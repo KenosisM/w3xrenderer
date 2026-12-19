@@ -2639,6 +2639,16 @@ class RenderWorker:
         """Export loaded meshes/materials for the browser WebGL preview."""
         out = Path(payload["output"])
         out.parent.mkdir(parents=True, exist_ok=True)
+        if payload.get("material_textures"):
+            self._apply_materials(payload.get("material_textures") or {}, payload.get("materials") or {})
+        animations = payload.get("animations") or []
+        armature = None
+        if animations and self.source_kind in ("w3x", ""):
+            self._apply_pose(None, 0)
+            armature = self._prepare_w3x_armature()
+            if armature is not None:
+                self._bind_w3x_armature(armature)
+                self._bake_w3x_animations(armature, animations)
         bpy.ops.object.select_all(action="DESELECT")
         selected = []
         for rec in self.objects:
@@ -2649,15 +2659,125 @@ class RenderWorker:
                 selected.append(obj)
             except Exception:
                 pass
+        if armature is not None:
+            try:
+                armature.select_set(True)
+                selected.append(armature)
+            except Exception:
+                pass
         if selected:
             bpy.context.view_layer.objects.active = selected[0]
         bpy.ops.export_scene.gltf(
             filepath=str(out),
             export_format="GLB",
             use_selection=True,
-            export_animations=False,
+            export_animations=bool(animations),
+            export_animation_mode="NLA_TRACKS" if animations else "ACTIVE_ACTIONS",
         )
         return {"path": str(out)}
+
+    def _prepare_w3x_armature(self):
+        """Create an armature matching the W3X hierarchy/rest matrices."""
+        if not self.hierarchy:
+            return None
+        center = Vector(tuple(float(v) for v in self.center))
+        arm_data = bpy.data.armatures.new("W3X_PreviewRig")
+        arm = bpy.data.objects.new("W3X_PreviewRig", arm_data)
+        self.scene.collection.objects.link(arm)
+        arm.parent = self.rot_root
+        arm.location = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode="EDIT")
+        names = []
+        for i, entry in enumerate(self.hierarchy):
+            eb = arm_data.edit_bones.new("bone_%d_%s" % (i, entry.get("name", "")))
+            eb.head = (0.0, 0.0, 0.0)
+            eb.tail = (0.0, 0.1, 0.0)
+            local = Matrix.Translation(-center) @ self.rest_world[i]
+            eb.matrix = local
+            names.append(eb.name)
+        for i, entry in enumerate(self.hierarchy):
+            parent = int(entry.get("parent", -1) or -1)
+            if 0 <= parent < len(names) and parent != i:
+                arm_data.edit_bones[names[i]].parent = arm_data.edit_bones[names[parent]]
+                arm_data.edit_bones[names[i]].use_connect = False
+        bpy.ops.object.mode_set(mode="OBJECT")
+        return arm
+
+    def _bind_w3x_armature(self, arm):
+        """Attach W3X meshes to the armature using their bone weights."""
+        for rec in self.objects:
+            obj = rec["obj"]
+            obj.hide_set(False)
+            obj.hide_render = False
+            groups = {}
+            def group_for(index):
+                if index not in groups:
+                    groups[index] = obj.vertex_groups.new(name="bone_%d_%s" % (
+                        index, self.hierarchy[index].get("name", "") if 0 <= index < len(self.hierarchy) else ""
+                    ))
+                return groups[index]
+            if rec.get("skinned"):
+                bones = rec.get("influence_bones")
+                weights = rec.get("influence_weights")
+                if bones is not None and weights is not None:
+                    for s in range(bones.shape[0]):
+                        for vi in range(bones.shape[1]):
+                            w = float(weights[s, vi])
+                            if w <= 0:
+                                continue
+                            bi = int(bones[s, vi])
+                            if 0 <= bi < len(self.hierarchy):
+                                group_for(bi).add([vi], w, "ADD")
+            else:
+                bi = int(rec.get("bone_index", 0) or 0)
+                if 0 <= bi < len(self.hierarchy):
+                    group_for(bi).add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+            if obj.vertex_groups:
+                mod = obj.modifiers.new("W3XPreviewArmature", "ARMATURE")
+                mod.object = arm
+
+    def _bake_w3x_animations(self, arm, animations):
+        """Bake W3X animation clips into armature actions for glTF export."""
+        center = Vector(tuple(float(v) for v in self.center))
+        arm.animation_data_create()
+        pose_bones = list(arm.pose.bones)
+        for anim in animations:
+            name = str(anim.get("name") or "")
+            file_name = str(anim.get("file") or "")
+            if not name or not file_name:
+                continue
+            path = Path(file_name)
+            if not path.is_absolute():
+                path = self.container_file.parent / path
+            if not path.is_file():
+                continue
+            action = bpy.data.actions.new(name=name)
+            arm.animation_data.action = action
+            start = int(anim.get("start", 0) or 0)
+            end = int(anim.get("end", start) or start)
+            for frame in range(start, end + 1):
+                deltas = self._compute_deltas(path, frame)
+                for i, pb in enumerate(pose_bones):
+                    if i >= len(deltas) or i >= len(self.rest_world):
+                        continue
+                    desired = Matrix.Translation(-center) @ (deltas[i] @ self.rest_world[i])
+                    pb.matrix = desired
+                bpy.context.view_layer.update()
+                for pb in pose_bones:
+                    pb.rotation_mode = "QUATERNION"
+                    pb.keyframe_insert(data_path="location", frame=frame)
+                    pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+                    pb.keyframe_insert(data_path="scale", frame=frame)
+            try:
+                arm.animation_data.action = None
+                track = arm.animation_data.nla_tracks.new()
+                track.name = name
+                strip = track.strips.new(name, start, action)
+                strip.action_frame_start = start
+                strip.action_frame_end = end
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------

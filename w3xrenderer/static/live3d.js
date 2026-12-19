@@ -52,7 +52,14 @@ function updateOrthoFrustum(project, state) {
   const fov = Number(cfg.fov) || 100.389;
   const distance = Number(cfg.distance) || 158.272;
   const modelScale = Math.max(0.05, Number(project?.canvas?.modelScale) || 1);
-  const height = 2 * distance * Math.tan(fov * Math.PI / 360) / modelScale;
+  // M3/GLB source units have arbitrary scales; match the Blender M3
+  // fit-to-model framing while keeping the selected base scene direction.
+  // W3X uses the fixed reference framing from the base scene, matching the
+  // offline W3X camera.
+  const isM3 = project?.sourceKind === "m3" || !!project?.glbFile;
+  const height = isM3
+    ? 2 * Math.max(0.001, modelRadius.value) * 1.12 / modelScale
+    : 2 * distance * Math.tan(fov * Math.PI / 360) / modelScale;
   const aspect = camera.aspect || 1;
   camera.left = -height * aspect / 2;
   camera.right = height * aspect / 2;
@@ -104,8 +111,9 @@ function disposeModel() {
   activeActionName = "";
 }
 async function load(project) {
+  const kind = project?.sourceKind || "w3x";
   if (!project || !project.id ||
-      !project.glbFile || !renderer) return false;
+      !(project.glbFile || kind === "w3x") || !renderer) return false;
   if (currentId === project.id && modelGroup) {
     currentProject = project;
     await refreshTextures();
@@ -117,7 +125,8 @@ async function load(project) {
   userPitch = 0;
   distanceScale = 1;
   disposeModel();
-  const gltf = await loader.loadAsync(`/api/projects/${encodeURIComponent(project.id)}/model.glb?v=${Date.now()}`);
+  const query = `?v=${Date.now()}`;
+  const gltf = await loader.loadAsync(`/api/projects/${encodeURIComponent(project.id)}/model.glb${query}`);
   model = gltf.scene;
   modelGroup = new THREE.Group();
   const box = new THREE.Box3().setFromObject(model);
@@ -127,7 +136,8 @@ async function load(project) {
   modelGroup.add(model);
   scene.add(modelGroup);
   modelCenter.set(0, 0, 0);
-  modelRadius.value = Math.max(size.x, size.y, size.z, 1) * 0.5;
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  modelRadius.value = Math.max(sphere.radius, 1);
   materialByName = new Map();
   meshByName = new Map();
   if (mixer) mixer.stopAllAction();

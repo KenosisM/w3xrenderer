@@ -645,7 +645,8 @@ async function setProject(p) {
   if (S.saveTimer) { clearTimeout(S.saveTimer); S.saveTimer = null; }
   stopPlayback();
   S.project = p;
-  S.live3d.enabled = !!p.glbFile;
+  const liveKind = p.sourceKind || "w3x";
+  S.live3d.enabled = !!(p.glbFile || liveKind === "w3x");
   S.live3d.supported = S.live3d.enabled;
   S.scanAssetType = p.assetType;
   S.selectedTextureKey = null;
@@ -733,7 +734,8 @@ function previewPayload(quality = "draft", noCache = false) {
   return payload;
 }
 function live3dSupported() {
-  return !!(S.project && S.project.glbFile &&
+  const kind = S.project?.sourceKind || "w3x";
+  return !!(S.project && (S.project.glbFile || kind === "w3x") &&
     window.Live3D && window.Live3D.isReady);
 }
 function syncLive3D(requestIfOff = false) {
@@ -741,7 +743,8 @@ function syncLive3D(requestIfOff = false) {
   const btn = $("#btnLive3D");
   const canvas = $("#live3DCanvas");
   const frame = $("#previewFrame");
-  const hasModel = !!(p && p.glbFile);
+  const kind = p?.sourceKind || "w3x";
+  const hasModel = !!(p && (p.glbFile || kind === "w3x"));
   const ready = !!(window.Live3D && window.Live3D.isReady);
   const supported = hasModel && ready;
   const on = !!(supported && S.live3d.enabled);
@@ -752,7 +755,7 @@ function syncLive3D(requestIfOff = false) {
     btn.textContent = on ? "实时3D 开" : "实时3D";
     btn.title = supported
       ? (on ? "当前为实时 WebGL 3D 视图；拖动旋转，滚轮缩放" : "切换到实时 WebGL 3D 模型预览；不调用 Blender")
-      : (hasModel ? "实时 3D 预览模块还在加载" : "实时 3D 仅支持带 GLB 的 M3 / GLB；W3X 使用动画渲染预览");
+      : (hasModel ? "实时 3D 预览模块还在加载" : "实时 3D 支持 M3 / GLB / W3X");
   }
   if (canvas) canvas.classList.toggle("hidden", !on);
   if (frame) frame.classList.toggle("live", on);
@@ -3698,7 +3701,7 @@ function bindEvents() {
   $("#btnRenderFrame").addEventListener("click", renderCurrentFrame);
   $("#btnLive3D").addEventListener("click", () => {
     if (!live3dSupported()) {
-      toast("实时 3D 仅支持带 GLB 的 M3 / GLB；W3X 使用动画渲染预览", true, 6000);
+      toast("实时 3D 支持 M3 / GLB / W3X", true, 6000);
       return;
     }
     S.live3d.enabled = !S.live3d.enabled;
