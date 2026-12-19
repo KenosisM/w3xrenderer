@@ -10,7 +10,7 @@ if (renderer) {
 }
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 1000);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 10000);
 const ambient = new THREE.HemisphereLight(0xffffff, 0x30343a, 2.2);
 scene.add(ambient);
 const key = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -41,6 +41,27 @@ let textureToken = 0;
 const modelRadius = { value: 1 };
 const modelCenter = new THREE.Vector3();
 const meshKey = value => String(value || "").replace(/[^A-Za-z0-9]/g, "");
+
+function currentSceneSettings(project, state) {
+  const scenes = state?.settings?.baseScenes || [];
+  return scenes.find(s => s.id === (project?.baseScene || "")) || null;
+}
+
+function updateOrthoFrustum(project, state) {
+  const cfg = currentSceneSettings(project, state)?.camera || {};
+  const fov = Number(cfg.fov) || 100.389;
+  const distance = Number(cfg.distance) || 158.272;
+  const modelScale = Math.max(0.05, Number(project?.canvas?.modelScale) || 1);
+  const height = 2 * distance * Math.tan(fov * Math.PI / 360) / modelScale;
+  const aspect = camera.aspect || 1;
+  camera.left = -height * aspect / 2;
+  camera.right = height * aspect / 2;
+  camera.top = height / 2;
+  camera.bottom = -height / 2;
+  camera.near = 0.01;
+  camera.far = Math.max(10000, distance * 10);
+  camera.updateProjectionMatrix();
+}
 
 function liveState() {
   return window.SHP_STATE || null;
@@ -203,6 +224,13 @@ function render() {
   const project = state?.project || currentProject;
   if (modelGroup && project) {
     const deg = Math.PI / 180;
+    const cfg = currentSceneSettings(project, state)?.camera || {};
+    const baseDirection = new THREE.Vector3(
+      Number(cfg.direction?.[0] ?? 0),
+      Number(cfg.direction?.[1] ?? 0.8660254),
+      Number(cfg.direction?.[2] ?? 0.5000016),
+    ).normalize();
+    const distance = Number(cfg.distance) || 158.272;
     modelGroup.rotation.order = "XYZ";
     modelGroup.rotation.set(
       (Number(project.modelRotationX) || 0) * deg,
@@ -214,15 +242,18 @@ function render() {
       : Math.max(1, Number(project.directions) || 8);
     const directionYaw = -((Number(state?.directionIndex) || 0) * Math.PI * 2) / directionCount;
     const sceneYaw = (Number(project.sceneRotation) || 0) * deg;
-    const azimuth = -0.65 + userYaw + directionYaw + sceneYaw;
-    const polar = Math.max(0.08, Math.min(1.45, 0.72 + userPitch));
-    const radius = Math.max(1, modelRadius.value) * 3.2 * distanceScale;
+    const baseAzimuth = Math.atan2(baseDirection.x, baseDirection.z);
+    const basePolar = Math.acos(Math.max(-1, Math.min(1, baseDirection.y)));
+    const azimuth = baseAzimuth + userYaw - directionYaw - sceneYaw;
+    const polar = Math.max(0.08, Math.min(1.45, basePolar + userPitch));
+    const radius = Math.max(1, distance) * distanceScale;
     camera.position.set(
       Math.sin(azimuth) * Math.cos(polar) * radius,
       Math.sin(polar) * radius,
       Math.cos(azimuth) * Math.cos(polar) * radius,
     );
     camera.lookAt(0, 0, 0);
+    updateOrthoFrustum(project, state);
   }
   if (mixer && actions.size) {
     const target = desiredAnimationName(project, state);
