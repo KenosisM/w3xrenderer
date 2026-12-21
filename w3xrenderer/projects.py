@@ -66,6 +66,52 @@ def _configured_unit_palette() -> list[list[int]]:
     return pal.palette_empty()
 
 
+def palette_fixed_auto(project: dict) -> bool:
+    """Engine rule: turret-bearing assets need the fixed Unit palette."""
+    if project.get("turretFile"):
+        return True
+    return bool(
+        project.get("sourceKind") == "m3"
+        and project.get("m3HasTurret")
+        and project.get("m3AutoSplitTurret")
+    )
+
+
+def palette_fixed_mode(project: dict) -> str:
+    palette = project.get("palette") or {}
+    mode = palette.get("fixedMode")
+    if mode in ("auto", "on", "off"):
+        return mode
+    auto = palette_fixed_auto(project)
+    # Older projects only have the effective "fixed" boolean.  A fixed
+    # palette that is not explained by the turret rule stays a manual lock.
+    return "on" if palette.get("fixed") and not auto else "auto"
+
+
+def sync_palette_fixed(project: dict, reset_colors: bool = False) -> None:
+    palette = project.setdefault("palette", {})
+    mode = palette_fixed_mode(project)
+    auto = palette_fixed_auto(project)
+    effective = (mode == "on") or (mode == "auto" and auto)
+    palette["fixedMode"] = mode
+    palette["fixed"] = effective
+    if not reset_colors:
+        return
+    if effective:
+        palette["colors"] = pal.fixed_turret_palette(_configured_unit_palette())
+        palette["houseBase"] = pal.TURRET_HOUSE_COLOR
+        project["houseColor"] = pal.TURRET_HOUSE_COLOR
+    else:
+        colors = palette.get("colors") or pal.palette_empty()
+        pal.apply_house_ramp(
+            colors,
+            project.get("houseColor", "#7B2FD1"),
+            clear_reserved=project.get("sourceKind") not in ("vxl", "vox"),
+        )
+        palette["colors"] = colors
+        palette["houseBase"] = project.get("houseColor", "#7B2FD1")
+
+
 def _snap_rotation(value: float, mode: str) -> float:
     v = max(-360.0, min(360.0, float(value)))
     if mode == "snap45":
@@ -891,16 +937,11 @@ def normalize_project(project: dict) -> dict:
         if mode not in ("vehicle", "building"):
             mode = "building" if project.get("assetType") == "building" else "vehicle"
         project["turretMode"] = mode
-        if project["m3HasTurret"] and project["m3AutoSplitTurret"]:
-            house = pal.TURRET_HOUSE_COLOR
-            project["houseColor"] = house
-            fixed = pal.fixed_turret_palette(_configured_unit_palette())
-            project["palette"] = {
-                "colors": fixed, "houseBase": house,
-                "extracted": False, "fixed": True,
-            }
-        elif isinstance(project.get("palette"), dict):
-            project["palette"].pop("fixed", None)
+        # The fixed Unit palette is an explicit mode (auto/on/off).  Keep the
+        # existing palette colors here; the mode endpoint re-syncs them when
+        # the user overrides the automatic turret rule.
+        if not isinstance(project.get("palette"), dict):
+            project["palette"] = {"colors": pal.palette_empty(), "houseBase": project.get("houseColor", "#7B2FD1")}
     ignored = project.get("ignoredMeshes")
     if not isinstance(ignored, list):
         ignored = []
@@ -912,6 +953,7 @@ def normalize_project(project: dict) -> dict:
                 blend = "add"
             project["m3HouseBlendMigrated"] = True
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
+        sync_palette_fixed(project)
     elif project.get("sourceKind") in ("vxl", "vox"):
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
         house = project.get("houseColor", "#7B2FD1")

@@ -1747,6 +1747,17 @@ function syncPaintColorControls() {
     edit.style.display = house ? "" : "none";
     edit.disabled = !house || !!(S.project.palette && S.project.palette.fixed);
   }
+  const fixedMode = S.project.palette?.fixedMode || "auto";
+  const fixedSelect = $("#paletteFixedMode");
+  if (fixedSelect) fixedSelect.value = fixedMode;
+  const fixedNote = $("#paletteFixedNote");
+  if (fixedNote) {
+    fixedNote.textContent = fixedMode === "off"
+      ? "已关闭固定 Unit 色盘，可以自定义所属色并重新生成色盘。"
+      : (fixedPalette
+        ? "当前为固定 Unit 色盘：16–31 固定紫色所属色，所属色控件锁定。"
+        : "自动判定当前不需要固定 Unit 色盘，可自定义所属色。");
+  }
   const m3Row = $("#m3HouseChannelRow");
   const m3Note = $("#m3HouseNote");
   const m3 = house && S.project.sourceKind === "m3";
@@ -3806,6 +3817,22 @@ function bindEvents() {
   });
   $("#houseColor").addEventListener("input", e => {
     setPaintPickerColor(e.target.value);
+  });
+  $("#paletteFixedMode").addEventListener("change", async e => {
+    if (!S.project) return;
+    try {
+      const res = await api(`/api/projects/${S.project.id}/palette-fixed`, "POST", { mode: e.target.value });
+      if (res.project) S.project = res.project;
+      S.texturesData = null;
+      syncRightPanel();
+      updatePaintUI();
+      renderPaletteTab().catch(() => {});
+      refreshLive3DTextures();
+      requestPreview();
+    } catch (err) {
+      toast("设置固定 Unit 色盘失败：" + err.message, true, 7000);
+      syncRightPanel();
+    }
   });
   $("#houseColorHex").addEventListener("change", e => {
     if (!S.project) return;

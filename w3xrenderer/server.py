@@ -34,7 +34,7 @@ from .core import (
 from .projects import (
     DIRECTION_OVERRIDES, create_project, exists, get_clip, idle_clip, list_projects, load_app_config_safe,
     load_mapping_rules, load_project, normalize_project, ordered_clips, save_mapping_rules,
-    save_project,
+    save_project, palette_fixed_mode, sync_palette_fixed,
 )
 from .sequence import generate_sequence_ini
 
@@ -368,6 +368,8 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
     before_house = p.get("houseColor")
     p = deep_merge(p, patch)
     normalize_project(p)
+    if p.get("houseColor") != before_house and _uses_fixed_import_palette(p):
+        p["houseColor"] = pal.TURRET_HOUSE_COLOR
     if p.get("houseColor") != before_house:
         pal.apply_house_ramp(p["palette"]["colors"], p["houseColor"],
                              clear_reserved=p.get("sourceKind") not in ("vxl", "vox"))
@@ -818,13 +820,7 @@ def _custom_palette_parts(project: dict):
 
 
 def _uses_fixed_import_palette(project: dict) -> bool:
-    return bool(
-        (project.get("palette") or {}).get("fixed")
-        or project.get("turretFile")
-        or (project.get("sourceKind") == "m3"
-            and project.get("m3HasTurret")
-            and project.get("m3AutoSplitTurret"))
-    )
+    return bool((project.get("palette") or {}).get("fixed"))
 
 
 def _palette_from_output_frames(project: dict, groups: list, out_root: Path):
@@ -967,7 +963,7 @@ def api_palette_export(pid: str):
 @app.post("/api/projects/{pid}/housecolor")
 def api_housecolor(pid: str, payload: dict = Body(...)):
     p = _load(pid)
-    if p.get("palette", {}).get("fixed") or p.get("turretFile"):
+    if _uses_fixed_import_palette(p):
         p["houseColor"] = pal.TURRET_HOUSE_COLOR
         save_project(p)
         return {"project": p}
@@ -978,6 +974,20 @@ def api_housecolor(pid: str, payload: dict = Body(...)):
         pal.apply_house_ramp(p["vxlRenderPalette"], p["houseColor"], clear_reserved=False)
     p["palette"]["houseBase"] = p["houseColor"]
     save_project(p)
+    return {"project": p}
+
+
+@app.post("/api/projects/{pid}/palette-fixed")
+def api_palette_fixed(pid: str, payload: dict = Body(...)):
+    """Set fixed Unit palette mode: auto / on / off."""
+    p = _load(pid)
+    mode = str(payload.get("mode") or "auto").lower()
+    if mode not in ("auto", "on", "off"):
+        raise HTTPException(400, "unknown palette fixed mode")
+    p.setdefault("palette", {})["fixedMode"] = mode
+    sync_palette_fixed(p, reset_colors=True)
+    save_project(p)
+    preview_cache.cancel(pid)
     return {"project": p}
 
 

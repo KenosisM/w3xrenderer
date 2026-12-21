@@ -299,6 +299,15 @@
           <option value="OFF">关闭</option>
         </select>
       </div>
+      <div class="form-row" id="paletteFixedRow">
+        <label title="带炮塔单位默认固定 Unit 色盘；可选择自动、强制固定或允许自定义">固定 Unit 色盘</label>
+        <select id="paletteFixedMode" class="select">
+          <option value="auto">自动判定</option>
+          <option value="on">强制固定</option>
+          <option value="off">允许自定义</option>
+        </select>
+      </div>
+      <div class="panel-note" id="paletteFixedNote"></div>
       <div class="panel-note" id="layerColorNote">直接修改色块或输入 #RRGGBB。</div>
       <div class="panel-note" id="m3HouseNote" style="display:none">SC2 贴图自带通道会作为所属色遮罩载入：Alpha 通道纯白=不涂，其余部分按非白程度涂所属色；载入后已自动预填遮罩，也可继续手绘修改。</div>
       <hr>
