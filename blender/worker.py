@@ -878,6 +878,7 @@ class RenderWorker:
         if not turret_names:
             self.m3_part_objects["body"] = list(meshes)
             return meshes
+        original_meshes = list(meshes)
         result = []
         for obj in meshes:
             groups = {vg.index for vg in obj.vertex_groups if vg.name in turret_names}
@@ -905,9 +906,28 @@ class RenderWorker:
             self.m3_part_objects["body"].append(obj)
             self.m3_part_objects["turret"].append(turret)
             result.extend([obj, turret])
+        # Some M3 vehicles (for example DarkPhoenix) attach every mesh under
+        # turret bones.  An empty body preview would make the whole model look
+        # missing when the default body part is selected; fall back to the
+        # original un-split mesh list in that case.
+        if not self.m3_part_objects["body"]:
+            self.m3_part_objects = {"body": original_meshes, "turret": []}
+            return original_meshes
         return result
 
     def _set_m3_part(self, part: str = "body"):
+        part_objects = getattr(self, "m3_part_objects", {})
+        # If a model has only turret-weighted meshes, show the whole model in
+        # the body part instead of an empty preview.
+        if part == "body":
+            body_objs = part_objects.get("body") or []
+            if not any(obj is not None and len(obj.data.polygons) for obj in body_objs):
+                for rec in self.objects:
+                    obj = rec.get("obj")
+                    if obj is not None:
+                        obj.hide_render = False
+                bpy.context.view_layer.update()
+                return
         for part_name, objects in getattr(self, "m3_part_objects", {}).items():
             visible = (part_name == "body" and part == "body") or (
                 part_name == "turret" and part == "turret"

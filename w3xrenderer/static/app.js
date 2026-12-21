@@ -3741,6 +3741,9 @@ function bindEvents() {
     }
   });
   $("#btnFit").addEventListener("click", () => {
+    if (S.live3d.enabled && live3dSupported() && window.Live3D?.fit) {
+      window.Live3D.fit();
+    }
     const f = $("#previewFrame"); f.classList.remove("actual"); f.classList.add("fit");
     requestAnimationFrame(() => { applyPreviewPan(); drawGridOverlay(); });
   });

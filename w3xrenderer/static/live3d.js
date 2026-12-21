@@ -333,6 +333,11 @@ window.Live3D = {
   isReady: true,
   load,
   refreshTextures,
+  fit() {
+    userYaw = 0;
+    userPitch = 0;
+    distanceScale = 1;
+  },
   screenshot() {
     if (!renderer) return "";
     renderer.render(scene, camera);
