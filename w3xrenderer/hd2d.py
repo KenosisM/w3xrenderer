@@ -76,8 +76,15 @@ def _smooth_vertices(positions: np.ndarray, links: list[set[int]],
     return out
 
 
-def build_section_hd2d(section: dict) -> dict:
+def build_section_hd2d(section: dict, smooth: bool = True) -> dict:
     """Return a Smooth Voxels style deformed shell for one VXL/VOX section."""
+    if smooth:
+        from .vxl import build_section_mesh
+        result = build_section_mesh(section, smooth=True)
+        result["smooth_faces"] = len(result.get("quads") or [])
+        result["thin_voxels"] = 0
+        result["thin_faces"] = 0
+        return result
     colors = np.asarray(section["voxels"], dtype=np.uint8)
     xs, ys, zs = colors.shape
     solid = colors != 0

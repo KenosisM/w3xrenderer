@@ -339,6 +339,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 "|" + str(project.get("hd2dMode", "post")) +
                 "|" + _hd2d_post_style(project) +
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
+                "|" + str(project.get("vxlSmooth", True)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)) +
                 "|" + json.dumps(glb_overrides, sort_keys=True) +
                 "|" + json.dumps(glb_house_masks, sort_keys=True) +
@@ -394,6 +395,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 if project.get("barrelHvaFile"):
                     payload["barrel_hva_file"] = str(Path(project["sourceDir"]) / project["barrelHvaFile"])
             payload["vxl_palette"] = _render_palette(project)
+            payload["vxl_smooth"] = bool(project.get("vxlSmooth", True))
             payload["hd2d"] = bool(project.get("hd2d")) and _hd2d_mode(project) == "mesh"
             payload["hd2d_color_threshold"] = int(project.get("hd2dColorThreshold", 128) or 0)
         else:

@@ -131,6 +131,10 @@
       </div>
       <div class="panel-note">场景朝向用于旋转相机和灯光，不改变模型本体。模型自身的 XYZ 旋转用顶部“调整模型旋转”，可输入角度或拖动旋转方块。画布平移只在地面 XY 平面移动，高度固定，不会离开投影平面；可在预览画面上直接拖动（项目级默认，动作级可勾选覆盖）；松手后按该偏移做一次低精度当前帧预览，不逐帧重渲染。</div>
       <hr>
+      <div class="panel-title">VXL 斜面重建</div>
+      <label class="check block" id="vxlSmoothRow" style="display:none"><input type="checkbox" id="toggleVxlSmooth" checked> 使用 NEX 斜面重建（VXL / VOX 共享顶点平滑）</label>
+      <div class="panel-note" id="vxlSmoothNote" style="display:none">重建连续台阶为共面斜面，并在拟合区域之间过渡法线；关闭后回到原来的贪心矩形网格。带 HVA 的部件仍按原变换驱动。</div>
+      <hr>
       <div class="panel-title">HD-2D</div>
       <label class="check block" id="hd2dRow" style="display:none"><input type="checkbox" id="toggleHd2d"> 启用 HD-2D 平滑渲染（VXL / VOX）</label>
       <div class="form-row" id="hd2dModeRow" style="display:none">

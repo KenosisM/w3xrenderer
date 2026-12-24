@@ -322,13 +322,18 @@ def _greedy_rects(grid: np.ndarray):
             yield i, i2, j, j2, color
 
 
-def build_section_mesh(section: dict, merge_normals: bool = True) -> dict:
+def build_section_mesh(section: dict, merge_normals: bool = True,
+                       smooth: bool = False) -> dict:
     """Return per-face quads with palette indices for one VXL section.
 
     The returned vertices keep the section's MinBounds offset and use voxel
     centers at ``min + (index + 0.5) * scale``.  Each quad has its own four
     vertices so the palette UV can be assigned per face without seams.
     """
+    if smooth:
+        from .vxl_slopes import build_contour
+        return build_contour(section)
+
     size_x, size_y, size_z = section["size"]
     lo = section["min_bounds"]
     hi = section["max_bounds"]

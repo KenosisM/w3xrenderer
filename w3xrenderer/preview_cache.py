@@ -82,7 +82,7 @@ def _cache_key(project: dict, clip: dict, direction: int, house_on: bool) -> str
         "offsetOverride", "offsetX", "offsetY", "offsetZ",
     )
     fields = {
-        "cacheVersion": 1,
+        "cacheVersion": 2,
         "id": project.get("id"),
         "updatedAt": project.get("updatedAt"),
         "workDir": project.get("workDir"),
@@ -107,6 +107,7 @@ def _cache_key(project: dict, clip: dict, direction: int, house_on: bool) -> str
         "hd2dPostStyle": project.get("hd2dPostStyle"),
         "hd2dOutlineWidth": project.get("hd2dOutlineWidth"),
         "hd2dColorThreshold": project.get("hd2dColorThreshold"),
+        "vxlSmooth": project.get("vxlSmooth", True),
         "ignoredMeshes": project.get("ignoredMeshes"),
         "masks": _mask_digest(project),
         "clip": {k: clip.get(k) for k in clip_fields},

@@ -1292,6 +1292,7 @@ class RenderWorker:
                     barrel_hva = vxlsrc.read_hva(Path(barrel_hva_path))
                 part_specs.append(("barrel", barrel_data, barrel_hva))
         self.scene.render.fps = 30
+        smooth_surfaces = bool(payload.get("vxl_smooth", True))
         material = self._make_vxl_material()
         palette = payload.get("vxl_palette") or []
         self._set_vxl_palette(palette)
@@ -1318,9 +1319,13 @@ class RenderWorker:
                         np.asarray(section["voxels"], dtype=np.uint8), color_map
                     )
                 if self.hd2d:
-                    mesh_data = hd2dsrc.build_section_hd2d(build_section)
+                    mesh_data = hd2dsrc.build_section_hd2d(
+                        build_section, smooth=smooth_surfaces,
+                    )
                 else:
-                    mesh_data = vxlsrc.build_section_mesh(section)
+                    mesh_data = vxlsrc.build_section_mesh(
+                        section, smooth=smooth_surfaces,
+                    )
                 if not mesh_data["quads"]:
                     continue
                 tag = "%s_%d" % (part_name, section["index"])

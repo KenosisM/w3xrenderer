@@ -498,6 +498,7 @@ def _create_vox_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "hd2dColorThreshold": 128,
         "hd2dMode": "post",
         "hd2dPostStyle": "bil9_50_detail",
+        "vxlSmooth": True,
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -635,6 +636,7 @@ def _create_vxl_project(source_dir: Path, asset_type: str, name: str | None, cfg
         "hd2dColorThreshold": 128,
         "hd2dMode": "post",
         "hd2dPostStyle": "bil9_50_detail",
+        "vxlSmooth": True,
         "baseScene": base_scene,
         "fullShadow": asset_type == "air",
         "sceneRotation": float(cfg.get("defaults", {}).get("sceneRotation", 0.0)),
@@ -985,6 +987,7 @@ def normalize_project(project: dict) -> dict:
         project["hd2dColorThreshold"] = max(0, min(160, threshold))
         project["hd2dMode"] = project.get("hd2dMode") if project.get("hd2dMode") in ("post", "mesh") else "post"
         project["hd2dPostStyle"] = project.get("hd2dPostStyle") if project.get("hd2dPostStyle") in ("bil9_50_detail", "detail_enhance", "detail_contrast", "normal_surface") else "bil9_50_detail"
+        project["vxlSmooth"] = bool(project.get("vxlSmooth", True))
         if project.get("sourceKind") == "vxl":
             source_dir = Path(project.get("sourceDir") or "")
             stem = Path(str(project.get("vxlFile") or "")).stem

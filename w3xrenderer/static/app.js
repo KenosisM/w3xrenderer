@@ -1135,10 +1135,11 @@ function syncRightPanel() {
   if (m3Note) m3Note.style.display = m3 ? "" : "none";
   if (m3) $("#m3HouseChannel").value = p.m3HouseChannel || "A";
   const hd2dSupported = p.sourceKind === "vxl" || p.sourceKind === "vox";
-  ["#hd2dRow", "#hd2dModeRow", "#hd2dPostStyleRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
+  ["#vxlSmoothRow", "#vxlSmoothNote", "#hd2dRow", "#hd2dModeRow", "#hd2dPostStyleRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
     const el = $(id); if (el) el.style.display = hd2dSupported ? "" : "none";
   });
   if (hd2dSupported) {
+    $("#toggleVxlSmooth").checked = p.vxlSmooth !== false;
     $("#toggleHd2d").checked = p.hd2d === true;
     const hd2dMode = p.hd2dMode === "mesh" ? "mesh" : "post";
     $("#hd2dMode").value = hd2dMode;
@@ -1254,6 +1255,7 @@ function buildPatch() {
           ? p.hd2dPostStyle : "bil9_50_detail",
         hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
         hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
+        vxlSmooth: p.vxlSmooth !== false,
         turretMode: p.turretMode === "building" ? "building" : "vehicle",
         m3AutoSplitTurret: p.m3AutoSplitTurret !== false,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
@@ -3848,6 +3850,11 @@ function bindEvents() {
   $("#m3HouseChannel").addEventListener("change", e => {
     if (!S.project) return;
     S.project.m3HouseChannel = e.target.value;
+    scheduleProjectSync();
+  });
+  $("#toggleVxlSmooth").addEventListener("change", e => {
+    if (!S.project) return;
+    S.project.vxlSmooth = e.target.checked;
     scheduleProjectSync();
   });
   $("#toggleHd2d").addEventListener("change", e => {
