@@ -543,8 +543,11 @@ function applySceneRotation(value) {
 function buildingKind() { return S.project?.building?.kind === "garrison" ? "garrison" : "normal"; }
 function buildStatesForProject() { return BUILDING_STATES[buildingKind()]; }
 function layerListForProject() {
-  if (S.project?.assetType === "building") return buildingKind() === "garrison" ? ["house", "empty_damaged", "occupied_damaged"] : ["house", "light", "heavy"];
-  return ["house"];
+  let layers = ["house"];
+  if (S.project?.assetType === "building") {
+    layers = buildingKind() === "garrison" ? ["house", "empty_damaged", "occupied_damaged"] : ["house", "light", "heavy"];
+  }
+  return S.project?.houseEnabled === false ? layers.filter(layer => layer !== "house") : layers;
 }
 function baseName() { return S.project?.output?.baseName || S.project?.name || "unit"; }
 
@@ -642,11 +645,13 @@ async function scanProject(extra = {}) {
 }
 
 async function setProject(p) {
+  const priorProjectId = S.project?.id || null;
   if (S.saveTimer) { clearTimeout(S.saveTimer); S.saveTimer = null; }
   stopPlayback();
   S.project = p;
+  if (priorProjectId !== p.id) S.selectedClipUid = null;
   const liveKind = p.sourceKind || "w3x";
-  S.live3d.enabled = !!(p.glbFile || liveKind === "w3x");
+  S.live3d.enabled = !!(p.glbFile || liveKind === "w3x" || liveKind === "vxl");
   S.live3d.supported = S.live3d.enabled;
   S.scanAssetType = p.assetType;
   S.selectedTextureKey = null;
@@ -680,7 +685,7 @@ async function setProject(p) {
   } else {
     const clips = p.clips || [];
     let sel = clips.find(c => c.uid === S.selectedClipUid);
-    if (!sel) sel = clips.find(c => c.enabled && c.matched) || clips.find(c => c.matched) || clips[0];
+    if (!sel) sel = clips.find(c => c.enabled && c.matched) || null;
     S.selectedClipUid = sel ? sel.uid : null;
     S.sourceFrame = sel ? intOr(sel.sourceStart, 0) : 0;
     S.buildingState = "normal";
@@ -688,11 +693,12 @@ async function setProject(p) {
   S.directionIndex = 0;
   S.previewPart = "body";
   S.includeShadow = p.output?.includeShadows !== false;
-  S.houseOn = true;
+  S.houseOn = p.houseEnabled !== false;
   S.showGrid = false;
   S.paletteSelected = 16;
   $("#optShadow").checked = S.includeShadow;
-  $("#optHouse").checked = true;
+  $("#optHouse").checked = S.houseOn;
+  $("#optHouse").disabled = p.houseEnabled === false;
   $("#optGrid").checked = false;
   const hasTurret = (p.sourceKind === "vxl" && !!p.turretFile) ||
     (p.sourceKind === "m3" && !!p.m3HasTurret && p.m3AutoSplitTurret !== false);
@@ -735,7 +741,7 @@ function previewPayload(quality = "draft", noCache = false) {
 }
 function live3dSupported() {
   const kind = S.project?.sourceKind || "w3x";
-  return !!(S.project && (S.project.glbFile || kind === "w3x") &&
+  return !!(S.project && (S.project.glbFile || kind === "w3x" || kind === "vxl") &&
     window.Live3D && window.Live3D.isReady);
 }
 function syncLive3D(requestIfOff = false) {
@@ -744,7 +750,7 @@ function syncLive3D(requestIfOff = false) {
   const canvas = $("#live3DCanvas");
   const frame = $("#previewFrame");
   const kind = p?.sourceKind || "w3x";
-  const hasModel = !!(p && (p.glbFile || kind === "w3x"));
+  const hasModel = !!(p && (p.glbFile || kind === "w3x" || kind === "vxl"));
   const ready = !!(window.Live3D && window.Live3D.isReady);
   const supported = hasModel && ready;
   const on = !!(supported && S.live3d.enabled);
@@ -755,7 +761,7 @@ function syncLive3D(requestIfOff = false) {
     btn.textContent = on ? "实时3D 开" : "实时3D";
     btn.title = supported
       ? (on ? "当前为实时 WebGL 3D 视图；拖动旋转，滚轮缩放" : "切换到实时 WebGL 3D 模型预览；不调用 Blender")
-      : (hasModel ? "实时 3D 预览模块还在加载" : "实时 3D 支持 M3 / GLB / W3X");
+      : (hasModel ? "实时 3D 预览模块还在加载" : "实时 3D 支持 M3 / GLB / W3X / VXL");
   }
   if (canvas) canvas.classList.toggle("hidden", !on);
   if (frame) frame.classList.toggle("live", on);
@@ -1134,6 +1140,8 @@ function syncRightPanel() {
   if (m3Row) m3Row.style.display = m3 ? "" : "none";
   if (m3Note) m3Note.style.display = m3 ? "" : "none";
   if (m3) $("#m3HouseChannel").value = p.m3HouseChannel || "A";
+  const houseEnabledEl = $("#toggleHouseEnabled");
+  if (houseEnabledEl) houseEnabledEl.checked = p.houseEnabled !== false;
   const hd2dSupported = p.sourceKind === "vxl" || p.sourceKind === "vox";
   ["#vxlSmoothRow", "#vxlSmoothNote", "#hd2dRow", "#hd2dModeRow", "#hd2dPostStyleRow", "#hd2dWidthRow", "#hd2dColorRow", "#hd2dNote"].forEach(id => {
     const el = $(id); if (el) el.style.display = hd2dSupported ? "" : "none";
@@ -1256,6 +1264,7 @@ function buildPatch() {
         hd2dOutlineWidth: Number(p.hd2dOutlineWidth) || 1,
         hd2dColorThreshold: Number(p.hd2dColorThreshold ?? 128) || 0,
         vxlSmooth: p.vxlSmooth !== false,
+        houseEnabled: p.houseEnabled !== false,
         turretMode: p.turretMode === "building" ? "building" : "vehicle",
         m3AutoSplitTurret: p.m3AutoSplitTurret !== false,
     directions: p.directions, building: p.building, palette: p.palette, output: p.output,
@@ -1725,7 +1734,8 @@ async function pollJob() {
 // ---------------------------------------------------------------------------
 function paintTexture() { return (S.texturesData?.textures || []).find(t => t.key === S.selectedTextureKey) || null; }
 function paintLayerIsHouse() {
-  return (S.paint.state || "normal") === "normal";
+  const layers = S.texturesData?.layers || layerListForProject();
+  return (S.paint.state || "normal") === "normal" && layers.includes("house");
 }
 function syncPaintColorControls() {
   if (!S.project) return;
@@ -1736,8 +1746,9 @@ function syncPaintColorControls() {
   if (colorEl) colorEl.value = color;
   if (hexEl) hexEl.value = color.toUpperCase();
   const fixedPalette = !!(S.project.palette && S.project.palette.fixed);
-  if (colorEl) colorEl.disabled = house && fixedPalette;
-  if (hexEl) hexEl.disabled = house && fixedPalette;
+  const paintLayers = S.texturesData?.layers || layerListForProject();
+  if (colorEl) colorEl.disabled = !paintLayers.length || (house && fixedPalette);
+  if (hexEl) hexEl.disabled = !paintLayers.length || (house && fixedPalette);
   const title = $("#layerColorTitle");
   if (title) title.textContent = house ? "所属色" : (S.paint.state === "light" ? "轻损颜色" : "重损颜色");
   const note = $("#layerColorNote");
@@ -1831,13 +1842,16 @@ async function loadPaintTab(force = false) {
   const textures = S.texturesData.textures || [];
   const allowedLayers = S.texturesData.layers || layerListForProject();
   if (!["normal", "light", "heavy"].includes(S.paint.state)) S.paint.state = "normal";
+  if (S.paint.state === "normal" && !allowedLayers.includes("house")) {
+    S.paint.state = allowedLayers.includes("light") ? "light" : (allowedLayers.includes("heavy") ? "heavy" : "normal");
+  }
   const stateReady = (t, state) => !!t.has_diffuse;
   if (!S.selectedTextureKey || !textures.some(t => t.key === S.selectedTextureKey && stateReady(t, S.paint.state))) {
     const t = textures.find(x => stateReady(x, S.paint.state)) || textures[0];
     S.selectedTextureKey = t ? t.key : null;
     S.paint.layer = "house";
   }
-  if (!allowedLayers.includes(S.paint.layer)) S.paint.layer = "house";
+  if (!allowedLayers.includes(S.paint.layer)) S.paint.layer = allowedLayers[0] || "";
   renderPaintTextureList();
   renderPaintStateTabs();
   renderPaintChannelList();
@@ -1878,7 +1892,11 @@ function renderPaintTextureList() {
 
 function renderPaintStateTabs() {
   const state = S.paint.state || "normal";
+  const layers = S.texturesData?.layers || layerListForProject();
   $$("#paintStateTabs [data-paint-state]").forEach(btn => {
+    const tabState = btn.dataset.paintState;
+    const available = tabState === "normal" ? layers.includes("house") : layers.includes(tabState);
+    btn.style.display = available ? "" : "none";
     btn.classList.toggle("active", btn.dataset.paintState === state);
   });
 }
@@ -1949,9 +1967,20 @@ async function loadPaintTextureState() {
   }
   const state = ["normal", "light", "heavy"].includes(S.paint.state) ? S.paint.state : "normal";
   S.paint.state = state;
+  const allowed = S.texturesData?.layers || layerListForProject();
+  if (!allowed.length) {
+    S.paint.baseImg = null;
+    S.paint.baseCanvas = null;
+    S.paint.houseCanvas = null;
+    S.paint.layerCanvas = null;
+    S.paint.layer = "";
+    $("#paintTextureTitle").textContent = tex.key || "";
+    $("#paintCaption").textContent = "当前模型已关闭所属色绘制；仍可在材质通道中替换贴图。";
+    updatePaintUI();
+    return;
+  }
   const layer = state === "normal" ? "house" : state;
   S.paint.layer = layer;
-  const allowed = S.texturesData?.layers || layerListForProject();
   if (!allowed.includes(S.paint.layer)) S.paint.layer = allowed[0] || "house";
   try {
     const stateInfo = state === "normal" ? null : tex.damage_diffuse?.[state];
@@ -2153,7 +2182,7 @@ function updatePaintUI() {
     ? `<b>${esc(tex.key)}</b><br>底色：${tex.size ? tex.size[0] + "×" + tex.size[1] : "无"}<br>Normal：${tex.normal_name ? esc(tex.normal_name) : "无"}<br>Spec：${tex.spec_name ? esc(tex.spec_name) : "无"}<br>RecolorTexture：${tex.recolor_available ? esc(tex.recolor_name) : "无"}<br>所属色基准：${esc(S.project?.houseColor || "")}`
     : "请选择一张贴图。";
   const recolor = $("#btnRecolor");
-  const houseState = state === "normal";
+  const houseState = state === "normal" && (S.texturesData?.layers || layerListForProject()).includes("house");
   if (recolor) {
     recolor.disabled = !houseState || !(tex && tex.recolor_available);
     recolor.title = !houseState
@@ -2219,6 +2248,17 @@ async function updateTextureChannel(channel, path) {
 async function showTextureFileBrowser(channel) {
   const tex = paintTexture();
   if (!tex || !S.project) return;
+  try {
+    const res = await api(
+      `/api/projects/${S.project.id}/textures/${encodeURIComponent(tex.key)}/channels/${encodeURIComponent(channel)}/pick`,
+      "POST", {},
+    );
+    if (res.path) await updateTextureChannel(channel, res.path);
+    return;
+  } catch (e) {
+    toast("打开系统文件选择框失败：" + e.message, true, 8000);
+    return;
+  }
   const info = (tex.channels || {})[channel] || {};
   let start = "";
   if (info.override_path) {
@@ -3726,6 +3766,21 @@ function bindEvents() {
   });
   $("#previewView").addEventListener("change", e => setPreviewView(e.target.value));
   $("#optHouse").addEventListener("change", e => { S.houseOn = e.target.checked; requestPreview(); });
+  $("#toggleHouseEnabled").addEventListener("change", async e => {
+    if (!S.project) return;
+    S.project.houseEnabled = e.target.checked;
+    S.houseOn = e.target.checked;
+    const optHouse = $("#optHouse");
+    if (optHouse) {
+      optHouse.checked = S.houseOn;
+      optHouse.disabled = !S.project.houseEnabled;
+    }
+    S.texturesData = null;
+    syncRightPanel();
+    if (S.activeTab === "paint") await loadPaintTab(true).catch(err => toast(err.message, true, 7000));
+    await saveNow();
+    requestPreview();
+  });
   $("#optGrid").addEventListener("change", e => { S.showGrid = e.target.checked; drawGridOverlay(); });
   $("#previewBg").addEventListener("change", e => { S.previewBg = e.target.value; applyPreviewBackground(); });
   $("#optCenter").addEventListener("change", e => { S.showCenter = e.target.checked; drawGridOverlay(); });

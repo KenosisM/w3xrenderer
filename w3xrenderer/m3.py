@@ -160,8 +160,11 @@ def extract_glb_images(path: Path, out_dir: Path | None) -> dict[int, str]:
             name = str(image.get("name") or "")
             stem = Path(name).stem if name else ("image_%d" % index)
             target = out_dir / (stem + _mime_ext(str(image.get("mimeType") or "")))
-            if not target.is_file():
-                target.write_bytes(raw)
+            # Always materialize the current GLB's bytes.  Direct GLB files
+            # can share names like Image_0 across several models; keeping the
+            # first stale file made the live preview replace the embedded
+            # texture with another model's atlas.
+            target.write_bytes(raw)
             out[index] = str(target)
     return out
 

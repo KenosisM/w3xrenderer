@@ -96,6 +96,7 @@ def _cache_key(project: dict, clip: dict, direction: int, house_on: bool) -> str
         "modelRotationZ": project.get("modelRotationZ"),
         "rotationMode": project.get("rotationMode"),
         "houseColor": project.get("houseColor"),
+        "houseEnabled": project.get("houseEnabled", True),
         "houseBlend": project.get("houseBlend"),
         "materials": project.get("materials"),
         "canvas": project.get("canvas"),

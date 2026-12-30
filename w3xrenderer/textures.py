@@ -157,12 +157,17 @@ def mask_path(project_id: str, texture_key: str, layer: str) -> Path:
 def layers_for_project(project: dict) -> list[str]:
     if project.get("inputFormat") == "glb":
         return []
+    house_enabled = project.get("houseEnabled", True) is not False
     if project.get("assetType") == "building":
         kind = (project.get("building") or {}).get("kind", "normal")
         # Damage diffuse maps are auto-loaded bases; manual painted damage
         # layers remain available on top for games without damage textures.
-        return ["house", "empty_damaged", "occupied_damaged"] if kind == "garrison" else ["house", "light", "heavy"]
-    return ["house"]
+        layers = ["empty_damaged", "occupied_damaged"] if kind == "garrison" else ["light", "heavy"]
+    else:
+        layers = []
+    if house_enabled:
+        layers.insert(0, "house")
+    return layers
 
 
 def damage_layer_for_state(project: dict, state: str) -> str | None:
@@ -244,6 +249,7 @@ def composite_texture(
     palette/mask rules in one place (the backend).
     """
     pid = project["id"]
+    house_color_on = bool(house_color_on and project.get("houseEnabled", True))
     source = None
     layer_file = None
     if damage_layer:
@@ -307,6 +313,7 @@ def build_material_map(project: dict, house_color_on: bool = True,
                        damage_layer: str | None = None) -> dict:
     """Build {mesh_id: {diffuse, normal, spec, emissive}} for the Blender worker."""
     pid = project["id"]
+    house_color_on = bool(house_color_on and project.get("houseEnabled", True))
     ignored = set(project.get("ignoredMeshes") or [])
     out = {}
     for tex in project.get("textures", []):

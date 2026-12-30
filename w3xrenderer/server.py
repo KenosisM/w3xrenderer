@@ -7,6 +7,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -363,7 +365,7 @@ def api_project_patch(pid: str, payload: dict = Body(...)):
                "building", "palette", "output", "warnings", "name", "sceneRotation", "modelRotationX", "modelRotationY", "modelRotationZ", "rotationMode",
                    "baseScene", "fullShadow", "ignoredMeshes", "houseBlend", "m3HouseChannel",
                    "hd2d", "hd2dOutlineWidth", "hd2dColorThreshold", "hd2dMode", "hd2dPostStyle", "vxlSmooth",
-                   "turretMode", "m3AutoSplitTurret"}
+                   "turretMode", "m3AutoSplitTurret", "houseEnabled"}
     patch = {k: v for k, v in payload.items() if k in allowed}
     before_house = p.get("houseColor")
     p = deep_merge(p, patch)
@@ -618,6 +620,67 @@ def api_textures(pid: str):
             "layer_labels": {k: tex.LAYER_LABELS.get(k, k) for k in allowed},
         })
     return {"textures": out, "layers": allowed, "labels": {k: tex.LAYER_LABELS.get(k, k) for k in allowed}}
+
+
+def _texture_pick_directory(project: dict, texture: dict, channel: str) -> str:
+    """Use the automatic source texture folder as the native picker start."""
+    info = tex.channel_info(texture)
+    order = [channel, "diffuse", "normal", "spec", "emissive", "recolor"]
+    for ch in order:
+        raw = str((info.get(ch) or {}).get("auto_path") or "").strip()
+        if raw:
+            parent = Path(raw).parent
+            if parent.is_dir():
+                return str(parent)
+    for candidate in (
+        Path(project.get("workDir") or "") / "textures",
+        Path(project.get("sourceDir") or ""),
+    ):
+        if candidate.is_dir():
+            return str(candidate)
+    return ""
+
+
+@app.post("/api/projects/{pid}/textures/{key}/channels/{channel}/pick")
+def api_texture_channel_pick(pid: str, key: str, channel: str):
+    """Open the operating system file picker for a material channel."""
+    p = _load(pid)
+    if channel not in tex.CHANNEL_FIELDS:
+        raise HTTPException(400, "unknown texture channel: " + channel)
+    t = next((x for x in p.get("textures", []) if x.get("key") == key), None)
+    if not t:
+        raise HTTPException(404, "texture not found")
+    start = _texture_pick_directory(p, t, channel)
+    script = (
+        "import sys\n"
+        "import tkinter as tk\n"
+        "from tkinter import filedialog\n"
+        "root = tk.Tk()\n"
+        "root.withdraw()\n"
+        "try:\n"
+        "    root.attributes('-topmost', True)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "path = filedialog.askopenfilename(\n"
+        "    initialdir=sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None,\n"
+        "    title='选择贴图文件',\n"
+        "    filetypes=[('图片', '*.dds *.png *.tga *.psd *.jpg *.jpeg *.bmp'), ('所有文件', '*.*')])\n"
+        "root.destroy()\n"
+        "print(path or '')\n"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script, start],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=600,
+        )
+    except Exception as exc:
+        raise HTTPException(500, "无法打开系统文件选择框：" + str(exc))
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise HTTPException(500, "系统文件选择框失败：" + detail[:500])
+    selected = (result.stdout or "").strip().splitlines()[-1].strip() if (result.stdout or "").strip() else ""
+    return {"path": selected, "cancelled": not bool(selected), "initialDir": start}
 
 
 @app.get("/api/projects/{pid}/textures/{key}/base")

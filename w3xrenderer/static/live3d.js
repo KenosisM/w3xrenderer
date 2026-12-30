@@ -113,7 +113,7 @@ function disposeModel() {
 async function load(project) {
   const kind = project?.sourceKind || "w3x";
   if (!project || !project.id ||
-      !(project.glbFile || kind === "w3x") || !renderer) return false;
+      !(project.glbFile || kind === "w3x" || kind === "vxl") || !renderer) return false;
   if (currentId === project.id && modelGroup) {
     currentProject = project;
     await refreshTextures();
@@ -198,13 +198,25 @@ async function refreshTextures() {
       const image = await textureLoader.loadAsync(url);
       if (token !== textureToken) return;
       image.colorSpace = THREE.SRGBColorSpace;
+      // GLTFLoader textures use flipY=false.  TextureLoader defaults to
+      // flipY=true, so replacing an embedded glTF map without matching this
+      // convention vertically mirrors the atlas as soon as this async refresh
+      // completes.  Keep the original sampler state too.
+      image.flipY = false;
       for (const materialName of names) {
         const mat = materialByName.get(materialName);
         if (!mat) continue;
+        if (mat.map) {
+          image.wrapS = mat.map.wrapS;
+          image.wrapT = mat.map.wrapT;
+          image.minFilter = mat.map.minFilter;
+          image.magFilter = mat.map.magFilter;
+        }
         if (mat.map) mat.map.dispose();
         mat.map = image;
         mat.needsUpdate = true;
       }
+      image.needsUpdate = true;
       // W3X meshes exported from Blender can lose their material slots.  Bind
       // the composite diffuse by mesh id as a fallback so the live preview is
       // textured even without GLB materials.
@@ -217,6 +229,7 @@ async function refreshTextures() {
           object.material = mat;
         }
         if (mat.map) mat.map.dispose();
+        image.flipY = false;
         mat.map = image;
         mat.needsUpdate = true;
         if (mat.name) materialByName.set(mat.name, mat);
@@ -266,39 +279,56 @@ function render() {
   }
   if (mixer && actions.size) {
     const target = desiredAnimationName(project, state);
+    if (!target && activeAction) {
+      activeAction.stop();
+      activeAction = null;
+      activeActionName = "";
+    }
     if (target && target !== activeActionName) {
       const next = actions.get(target) || actions.values().next().value;
       if (next) {
-        if (activeAction) activeAction.fadeOut(0.12);
+        if (activeAction) activeAction.stop();
         activeAction = next;
         activeActionName = target;
-        activeAction.reset().fadeIn(0.12).play();
+        activeAction.reset().play();
       }
     }
-    const now = performance.now();
-    const dt = Math.min(0.08, Math.max(0, (now - lastFrameTime) / 1000));
-    lastFrameTime = now;
-    mixer.update(dt);
-  } else {
-    lastFrameTime = performance.now();
+    if (activeAction) {
+      const clip = liveClip(project, state);
+      const playbackControlled = project.assetType !== "building";
+      const shouldPlay = !playbackControlled || !!state?.playback;
+      activeAction.paused = !shouldPlay;
+      if (clip) {
+        const fps = Math.max(1, Number(clip.fps) || 30);
+        const start = Number(clip.sourceStart) || 0;
+        const sourceFrame = Math.max(start, Number(state?.sourceFrame) || start);
+        const duration = Math.max(0, activeAction.getClip().duration - 0.0001);
+        activeAction.time = Math.min(Math.max(0, (sourceFrame - start) / fps), duration);
+      }
+      // The workbench timeline owns the source frame.  Always evaluate the
+      // action at that frame instead of letting the mixer free-run.
+      mixer.update(0);
+    }
   }
   renderer.render(scene, camera);
 }
 
 function desiredAnimationName(project, state) {
   if (!project) return "";
-  const clips = project.clips || [];
-  let clip = null;
-  if (project.assetType === "building") {
-    clip = clips.find(c => c.m3Idle) || clips[0] || null;
-  } else {
-    clip = clips.find(c => c.uid === state?.selectedClipUid) ||
-      clips.find(c => c.m3Idle) || clips[0] || null;
-  }
+  const clip = liveClip(project, state);
   if (!clip) return "";
   if (actions.has(clip.id)) return clip.id;
   if (clip.uid && actions.has(clip.uid)) return clip.uid;
   return actions.keys().next().value || "";
+}
+
+function liveClip(project, state) {
+  if (!project) return null;
+  const clips = project.clips || [];
+  if (project.assetType === "building") {
+    return clips.find(c => c.m3Idle) || clips[0] || null;
+  }
+  return clips.find(c => c.uid === state?.selectedClipUid) || null;
 }
 
 if (canvas) {

@@ -207,6 +207,31 @@ def load_project(project_id: str) -> dict:
                 save_project(project)
         except Exception:
             pass
+    if (project.get("sourceKind") == "m3"
+            and project.get("inputFormat") == "glb"
+            and int(project.get("textureExtractionVersion", 1) or 1) < 2):
+        try:
+            glb = Path(project["workDir"]) / project["glbFile"]
+            if glb.is_file():
+                fresh = m3src.read_glb_material_textures(
+                    glb, extract_dir=Path(project["workDir"]) / "textures",
+                )
+                fresh_by_key = {str(t.get("key")): t for t in fresh}
+                for old in project.get("textures") or []:
+                    new = fresh_by_key.get(str(old.get("key")))
+                    if not new:
+                        continue
+                    for field in (
+                        "diffuse_name", "diffuse_path", "normal_name", "normal_path",
+                        "spec_name", "spec_path", "emissive_name", "emissive_path",
+                        "glb_material", "manual_channels",
+                    ):
+                        if field in new:
+                            old[field] = new[field]
+                project["textureExtractionVersion"] = 2
+                save_project(project)
+        except Exception:
+            pass
     if project.get("sourceKind") == "m3":
         try:
             texsrc.ensure_m3_house_masks(project)
@@ -354,6 +379,7 @@ def _create_m3_project(source_dir: Path, asset_type: str, name: str | None, cfg:
         "clips": clips,
         "textures": textures,
         "manualTextures": bool(direct_glb),
+        "textureExtractionVersion": 2,
         "ignoredMeshes": [],
         "masks": {},
         "canvas": {"width": 512, "height": 512, "lockRatio": True, "modelScale": 1.0,
@@ -949,6 +975,8 @@ def normalize_project(project: dict) -> dict:
         ignored = []
     project["ignoredMeshes"] = list(dict.fromkeys(str(x) for x in ignored if x))
     blend = str(project.get("houseBlend") or "multiply").lower()
+    house = project.get("houseColor", "#7B2FD1")
+    project["houseEnabled"] = bool(project.get("houseEnabled", True))
     if project.get("sourceKind") == "m3":
         if not project.get("m3HouseBlendMigrated"):
             if blend in ("", "multiply"):
@@ -959,6 +987,7 @@ def normalize_project(project: dict) -> dict:
     elif project.get("sourceKind") in ("vxl", "vox"):
         project["houseBlend"] = blend if blend in ("multiply", "color", "add") else "add"
         house = project.get("houseColor", "#7B2FD1")
+        project["houseEnabled"] = bool(project.get("houseEnabled", True))
         if not project.get("vxlRenderPalette") or len(project.get("vxlRenderPalette") or []) < 256:
             render = [list(c) for c in (project.get("palette", {}).get("colors") or [])][:256]
             if len(render) < 256:

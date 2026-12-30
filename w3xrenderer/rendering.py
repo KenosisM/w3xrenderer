@@ -299,6 +299,8 @@ def _glb_texture_overrides(project: dict, damage_layer: str | None = None) -> di
 def _glb_house_masks(project: dict) -> dict:
     if project.get("sourceKind") != "m3":
         return {}
+    if project.get("houseEnabled", True) is False:
+        return {}
     out = {}
     for texture in project.get("textures") or []:
         material = texture.get("glb_material") or texture.get("key")
@@ -340,6 +342,7 @@ def get_worker(project: dict, slot: int = 0) -> BlenderWorker:
                 "|" + _hd2d_post_style(project) +
                 "|" + str(project.get("hd2dColorThreshold", 128)) +
                 "|" + str(project.get("vxlSmooth", True)) +
+                "|" + str(project.get("houseEnabled", True)) +
                 "|" + str(project.get("baseScene", "infantry")) + "|" + ",".join(sorted(ignored)) +
                 "|" + json.dumps(glb_overrides, sort_keys=True) +
                 "|" + json.dumps(glb_house_masks, sort_keys=True) +
@@ -588,6 +591,7 @@ def source_frame_at(project: dict, clip: dict, k: int) -> int:
 def render_single_raw(project, material_map, clip, direction_index, source_frame, kind, output,
                       damage_layer=None, supersample=None, draft=False, extra_canvas=None,
                       house_color_on=True, apply_outline=True, part="body", worker=None):
+    house_color_on = bool(house_color_on and project.get("houseEnabled", True))
     worker = worker or get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
@@ -639,6 +643,7 @@ def render_pair_raw(project, material_map, clip, direction_index, source_frame,
                     draft=False, extra_canvas=None, house_color_on=True, apply_outline=True,
                     part="body", worker=None):
     """Render body + binary shadow in one worker round-trip for preview caching."""
+    house_color_on = bool(house_color_on and project.get("houseEnabled", True))
     worker = worker or get_worker(project)
     work_dir = Path(project["workDir"])
     anim = None
@@ -726,6 +731,7 @@ def render_top_view(project: dict, clip: dict | None, direction_index: int,
     to the project's stored canvas offsets.  The image is intentionally not
     cached: it is a positioning tool, not part of the animation preview cache.
     """
+    house_on = bool(house_on and project.get("houseEnabled", True))
     material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
     if not material_map and project.get("sourceKind") not in ("m3", "vxl", "vox"):
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
@@ -754,6 +760,7 @@ def render_side_view(project: dict, clip: dict | None, direction_index: int,
                      source_frame: int, house_on: bool = True,
                      damage_layer: str | None = None, part: str = "body") -> dict:
     """Render the current pose with an orthographic side camera."""
+    house_on = bool(house_on and project.get("houseEnabled", True))
     material_map = build_material_map(project, house_color_on=house_on, damage_layer=damage_layer)
     if not material_map and project.get("sourceKind") not in ("m3", "vxl", "vox"):
         raise BlenderError("没有可渲染的贴图；请检查贴图路径")
@@ -842,6 +849,7 @@ def render_preview_layers(project: dict, clip: dict | None, direction_index: int
     the composite, the body alone, or the shadow frame alone.
     """
     quality = "final" if quality == "final" else "draft"
+    house_on = bool(house_on and project.get("houseEnabled", True))
     pid = project["id"]
     cache = data_root() / "cache" / "previews" / pid
     cache.mkdir(parents=True, exist_ok=True)

@@ -2692,13 +2692,36 @@ class RenderWorker:
                 pass
         if selected:
             bpy.context.view_layer.objects.active = selected[0]
-        bpy.ops.export_scene.gltf(
-            filepath=str(out),
-            export_format="GLB",
-            use_selection=True,
-            export_animations=bool(animations),
-            export_animation_mode="NLA_TRACKS" if animations else "ACTIVE_ACTIONS",
-        )
+        gltf_flipped_layers = []
+        try:
+            # Blender offline UVs keep the raw W3D/W3X V direction.  The glTF
+            # exporter applies its own Y-flip convention, so temporarily flip
+            # V only for the export and always restore the resident worker's
+            # mesh afterwards.
+            if self.source_kind in ("w3x", ""):
+                for rec in self.objects:
+                    obj = rec["obj"]
+                    for layer in obj.data.uv_layers:
+                        vals = [tuple(float(x) for x in d.uv) for d in layer.data]
+                        gltf_flipped_layers.append((layer, vals))
+                        for d, (u, v) in zip(layer.data, vals):
+                            d.uv = (u, 1.0 - v)
+                        obj.data.update()
+            bpy.ops.export_scene.gltf(
+                filepath=str(out),
+                export_format="GLB",
+                use_selection=True,
+                export_animations=bool(animations),
+                export_animation_mode="NLA_TRACKS" if animations else "ACTIVE_ACTIONS",
+            )
+        finally:
+            for layer, vals in reversed(gltf_flipped_layers):
+                for d, (u, v) in zip(layer.data, vals):
+                    d.uv = (u, v)
+                try:
+                    layer.id_data.update()
+                except Exception:
+                    pass
         return {"path": str(out)}
 
     def _prepare_w3x_armature(self):
