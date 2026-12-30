@@ -1904,7 +1904,11 @@ function renderPaintChannelList() {
     return `<div class="channel-row">
       <div class="channel-meta" title="${esc(title)}">
         <div class="channel-label">${esc(info.label || ch)}</div>
-        <div class="channel-file">${esc(name)} <span class="chip">自动</span></div>
+        <div class="channel-file">${esc(name)} <span class="chip">${info.is_override ? "手动" : "自动"}</span></div>
+      </div>
+      <div class="channel-actions">
+        <button type="button" class="btn small" data-channel-pick="${esc(ch)}">${info.is_override ? "更换" : "选择"}</button>
+        ${info.is_override ? `<button type="button" class="btn small" data-channel-auto="${esc(ch)}">恢复自动</button>` : ""}
       </div>
     </div>`;
   }).join("");
@@ -3971,6 +3975,21 @@ function bindEvents() {
   $("#paintTextureList").addEventListener("click", e => {
     const row = e.target.closest(".texture-row");
     if (row) selectTexture(row.dataset.key).catch(err => toast(err.message, true, 7000));
+  });
+  $("#channelList").addEventListener("click", async e => {
+    const pick = e.target.closest("[data-channel-pick]");
+    if (pick) {
+      await showTextureFileBrowser(pick.dataset.channelPick);
+      return;
+    }
+    const auto = e.target.closest("[data-channel-auto]");
+    if (auto) {
+      try {
+        await updateTextureChannel(auto.dataset.channelAuto, "");
+      } catch (err) {
+        toast(err.message, true, 7000);
+      }
+    }
   });
   $("#toolBrush").onclick = () => setPaintTool("brush");
   $("#toolEraser").onclick = () => setPaintTool("eraser");

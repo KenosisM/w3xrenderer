@@ -220,7 +220,7 @@
   <section class="tab-page" id="tab-paint">
     <aside class="panel clip-panel">
       <div class="panel-title">贴图 <span class="muted" id="paintTextureCount"></span></div>
-      <div class="panel-note">自动载入的贴图只读展示；所属色、轻损、重损三栏分开，不混在一起。</div>
+      <div class="panel-note">自动载入的贴图作为底图；所属色、轻损、重损遮罩可绘制，材质通道可逐个选择或恢复自动。</div>
       <div class="paint-state-tabs" id="paintStateTabs">
         <button type="button" class="state-tab active" data-paint-state="normal">所属色</button>
         <button type="button" class="state-tab" data-paint-state="light">轻损</button>
@@ -232,7 +232,7 @@
       </div>
       <div id="paintTextureList" class="texture-list"></div>
       <div class="panel-title small-title">材质通道</div>
-      <div class="panel-note">自动载入结果，只读。</div>
+      <div class="panel-note">可逐个选择/更换贴图文件；自动识别结果仍可恢复。</div>
       <div id="channelList" class="channel-list"></div>
       <div class="paint-actions">
         <div class="panel-title small-title">所属色原稿</div>
